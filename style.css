@@ -1036,3 +1036,19 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .cb-reclas { margin-top: 2px; }
 .aj-dia { align-items: center; }
 .aj-dia.cambiado { border-color: rgba(234,179,8,.55); background: linear-gradient(160deg, rgba(234,179,8,.12), #0d0d0d 70%); }
+
+/* ---------- 2.28: Fuerza como Running · análisis del intercambio dentro de la inmersión ---------- */
+.bn-sym.fz { background: var(--f-acc); }
+.bn-sym.strava-sym { background: #fc4c02; }
+.bn-sym.strava-sym .strava-svg { width: 24px; height: 24px; fill: #fff; }
+.fz-logro { width: 100%; }
+#inmersion .cambio { background: #0d0d0d; border: 1px solid #1c1c1c; color: #f5f5f4; }
+#inmersion .cambio .muted { color: #a8a8a8; }
+#inmersion .cb-grupo { background: #161618; }
+#inmersion .cb-grupo span { color: #e7e5e4; }
+#inmersion .cb-grupo.gana b { color: #39ff88; }
+#inmersion .cb-grupo.pierde b { color: #ff4d6d; }
+#inmersion .cb-grupo.ojo b { color: #fbbf24; }
+#inmersion .cb-ok { background: rgba(57,255,136,.14); color: #39ff88; }
+#inmersion .cb-mid { background: rgba(251,191,36,.14); color: #fbbf24; }
+#inmersion .cb-reclas { color: #f5f5f4; border-color: #2a2a2e; }

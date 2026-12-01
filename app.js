@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.27.0';
+const VERSION = '2.28.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -1118,38 +1118,121 @@ let fuerzaSel = null;
 function rutinas() {
   return [...(D.rutinas?.text || '').matchAll(/^## (.+)$/gm)].map(m => m[1].trim()).filter(n => !n.startsWith('<'));
 }
+// Pestaña Fuerza con la misma estructura que Running:
+//  semana · logro del día (rutina o actividad de Strava) · análisis (qué ganas / qué pierdes) · próximas sesiones en tarjeta
+//  · entrenar con temporizador · otra actividad (Strava) · mis rutinas · historial.
+// Día que se muestra: el elegido en la semana; si no, hoy o ayer (lo último hecho).
+function diaFuerzaVer(hoy, fz) {
+  if (fuerzaSel) return fuerzaSel;
+  return fz.filter(s => !pendienteFz(s) && s.fecha <= hoy && s.fecha >= addDays(hoy, -1)).map(s => s.fecha).sort().at(-1) || hoy;
+}
+// Resumen de un día: actividad principal (la que cuenta como la fuerza) y minutos de esa misma actividad.
+function logroFuerza(fz, d) {
+  const delDia = fz.filter(s => !pendienteFz(s) && (s.fecha === d || s.sustituye === d));
+  if (!delDia.length) return null;
+  const vals = delDia.map(s => ({ s, v: valorarFz(s) }));
+  const prin = vals.find(x => ['prevista', 'cumple'].includes(x.v.estado)) || vals[0];
+  const igual = delDia.filter(s => s.fecha === prin.s.fecha && s.rutina === prin.s.rutina);
+  return { ...prin, min: igual.reduce((a, s) => a + num(s.duracion_min), 0), n: igual.length, filas: delDia };
+}
 function renderFuerza(hoy) {
-  const plan = planRows(), fz = fzRows(), pend = porClasificar();
-  const hechas = fzOk();   // días con la fuerza cumplida (rutina, o cambio por otra actividad suficiente)
-  const dVer = fuerzaSel || hoy, verS = fz.filter(s => !pendienteFz(s) && (s.fecha === dVer || s.sustituye === dVer)).at(-1), vVer = verS && valorarFz(verS);
-  const prox = plan.filter(x => esFuerza(x) && (x.fecha > hoy || (x.fecha === hoy && !hechas.has(hoy))));
-  const sel = (fuerzaSel && plan.find(x => x.fecha === fuerzaSel && esFuerza(x))) || prox[0];
+  const plan = planRows(), fz = fzRows(), pend = porClasificar(), hechas = fzOk();
+  const dVer = diaFuerzaVer(hoy, fz), lg = logroFuerza(fz, dVer);
+  const prox = plan.filter(x => esFuerza(x) && (x.fecha > hoy || (x.fecha === hoy && !hechas.has(hoy)))).slice(0, 12);
+  const sel = (fuerzaSel && plan.find(x => x.fecha === fuerzaSel && esFuerza(x) && !hechas.has(x.fecha))) || prox[0];
   // Si la sesión es por tiempo (core), el contador se abre ya programado con ella.
-  const porTiempo = sel && /\brondas?\b/.test(norm(sel.detalle));   // core: "2 rondas × 20 s" (las de reps no llevan rondas)
-  const cambio = vVer && vVer.estado !== 'prevista';
+  const porTiempo = sel && /\brondas?\b/.test(norm(sel.detalle));
+  const cambio = lg && lg.v.estado !== 'prevista';
+  const tarjetas = () => prox.map((x, i) => tarjetaHTML({ ...x, sesion: x.sesion.replace(/^descanso \+ /, '') }, i, hoy)).join('');
+  const sig = prox[0];
+  const cuando = f => f === hoy ? 'Hoy' : f === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[dow(f)];
   $('#v-fuerza').innerHTML = `
     ${semanaHTML(hoy)}
-    ${verS ? `<div class="logro fz-logro ${cambio ? 'fz-otra' : ''}"><span class="logro-tag">${ICO.pesa}${cambio ? (vVer.estado === 'extra' ? 'Actividad extra' : 'Fuerza cambiada') : 'Fuerza completada'}${dVer !== hoy ? ` · ${diaMes(dVer)}` : ''}</span>
-        <span class="sym big">${MINI.fuerza}</span>
-        <b class="logro-km cap" style="font-size:34px">${esc(verS.rutina)}</b>
-        <span class="logro-val">${esc(verS.duracion_min)}' · RPE ${esc(verS.rpe || '—')}${verS.fc_media ? ` · ${esc(verS.fc_media)} ppm` : ''}${verS.fuente === 'strava' ? ' · Strava' : ''}</span></div>
-      ${cambio ? cambioHTML(verS, vVer) : ''}` : ''}
-    ${sel ? `<p class="sec-title">${sel.fecha === hoy ? 'Hoy' : 'Próxima sesión de fuerza'}</p>
-      <div class="rueda fz-una" id="rueda">${tarjetaHTML({ ...sel, sesion: sel.sesion.replace(/^descanso \+ /, '') }, 0, hoy)}</div>`
+    ${lg ? `<button class="logro fz-logro ${cambio ? 'fz-otra' : ''}" id="fz-logro">
+        <span class="logro-tag">${ICO.medalla}${dVer === hoy ? 'Logro del día' : dVer === addDays(hoy, -1) ? 'Logro de ayer' : `Logro · ${diaMes(dVer)}`}</span>
+        <span class="sym big">${cambio ? ICO.balon : MINI.fuerza}</span>
+        <b class="logro-km cap" style="font-size:38px">${esc(lg.s.rutina)}</b>
+        <span class="logro-val">${lg.min}'${lg.n > 1 ? ` en ${lg.n} sesiones` : ''}${lg.s.fc_media ? ` · ${esc(lg.s.fc_media)} ppm` : ''}${lg.s.rpe ? ` · RPE ${esc(lg.s.rpe)}` : ''}</span>
+        <span class="logro-tot">${cambio ? `${lg.v.estado === 'parcial' ? '◐' : '✓'} ${ESTADO_FZ[lg.v.estado][1]}${lg.v.prevista ? ` · en lugar de ${esc(lg.v.prevista)}` : ''}` : 'Fuerza completada'}</span>
+        <span class="tap-hint">${cambio ? 'Toca para ver lo que ganas y lo que pierdes' : 'Toca para ver el detalle'}</span></button>` : ''}
+    ${lg && sig ? `<button class="btn-negro" id="fz-prox"><span class="bn-sym fz">${SIMBOLO.fuerza}</span>
+        <span class="grow"><b>Próximas sesiones</b><small>${cuando(sig.fecha)} · ${esc(sig.sesion)}</small></span><span class="bn-arrow">›</span></button>`
+      : sel ? `<p class="sec-title">${sel.fecha === hoy ? 'Hoy' : 'Próxima sesión de fuerza'}</p>
+        <div class="rueda fz-una" id="rueda">${tarjetaHTML({ ...sel, sesion: sel.sesion.replace(/^descanso \+ /, '') }, 0, hoy)}</div>
+        ${prox.length > 1 ? `<button class="btn-negro" id="fz-prox"><span class="bn-sym fz">${SIMBOLO.fuerza}</span><span class="grow"><b>Próximas sesiones</b><small>${prox.length} en el plan</small></span><span class="bn-arrow">›</span></button>` : ''}`
       : '<div class="empty card">Sin sesiones de fuerza en el plan.</div>'}
     <button class="btn-negro tb-acceso" id="btn-tabata"><span class="bn-sym">${ICO.play}</span><span class="grow"><b>Comienza tu entrenamiento</b></span><span class="bn-arrow">›</span></button>
-    ${pend.length ? `<button class="btn-negro" id="btn-clasificar"><span class="bn-sym">${ICO.balon}</span><span class="grow"><b>${pend.length === 1 ? 'Actividad por clasificar' : `${pend.length} actividades por clasificar`}</b><small>${esc(pend[0].rutina)} · ${diaMes(pend[0].fecha)} (Strava)</small></span><span class="bn-arrow">›</span></button>` : ''}
+    <button class="btn-negro" id="btn-otras"><span class="bn-sym strava-sym">${ICON_STRAVA}</span>
+      <span class="grow"><b>Otra actividad</b><small>${pend.length ? `${pend.length} por clasificar · ` : ''}Sincronizada con Strava</small></span><span class="bn-arrow">›</span></button>
     <div class="fz-botones">
       <button class="btn-negro fz-b" id="btn-rutinas"><span class="bn-sym">${SIMBOLO.fuerza}</span><b>Mis rutinas</b></button>
       <button class="btn-negro fz-b" id="btn-historial"><span class="bn-sym">${ic('calendario')}</span><b>Historial</b></button>
     </div>`;
   bindSemana(hoy);
+  $('#fz-logro')?.addEventListener('click', ev => verLogroFuerza(ev, lg, dVer));
+  $('#fz-prox')?.addEventListener('click', ev => abrirProximas(tarjetas(), prox.length, ev));
   $('#btn-tabata').addEventListener('click', ev => porTiempo ? abrirTabata(ev, presetDesdeDetalle(sel.sesion, sel.detalle)) : abrirTabata(ev));
+  $('#btn-otras').addEventListener('click', () => verOtras());
   $('#btn-rutinas').addEventListener('click', ev => verRutinas(ev));
-  $('#btn-clasificar')?.addEventListener('click', () => pantallaClasificar(pend[0], pend.length));
-  $('#cb-reclas')?.addEventListener('click', () => pantallaClasificar(verS, 1));
   $('#btn-historial').addEventListener('click', ev => verHistorialFuerza(ev, fz));
   $$('#rueda .next').forEach(c => { c.classList.add('pos0'); c.addEventListener('click', () => c.classList.toggle('flipped')); });
+}
+// Al pulsar el logro: inmersión (la animación de círculo de la app) con el análisis del intercambio tal cual
+// (en lugar de qué · si cumple · carga · ganas · pierdes · ojo · reclasificar). Si fue la rutina prevista, su resumen.
+function verLogroFuerza(ev, lg, d) {
+  const v = lg.v, cambio = v.estado !== 'prevista';
+  const cerrar = abrirCapa(ev, 'im-fz', `
+    <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
+    <div class="im-content">
+      <div class="im-hero"><span class="sym big">${cambio ? ICO.balon : SIMBOLO.fuerza}</span><b class="im-km cap" style="font-size:40px">${esc(lg.s.rutina)}</b>
+        <span class="im-sub">${DIAS_LARGOS[dow(d)]} ${diaMes(d)} · ${lg.min}'${lg.n > 1 ? ` en ${lg.n} sesiones` : ''}</span></div>
+      ${cambio ? cambioHTML(lg.s, v) : `<section class="im-sec ok"><h4>${ic('check')} Fuerza completada</h4>
+        <div class="im-item">${ic('check')}<span>${esc(lg.s.duracion_min)}'${lg.s.rpe ? ` · RPE ${esc(lg.s.rpe)}` : ''}${lg.s.notas ? ` · ${esc(lg.s.notas)}` : ''}</span></div></section>`}
+    </div>`);
+  $('#cb-reclas')?.addEventListener('click', () => { cerrar(); pantallaClasificar(lg.s, 1); });
+}
+// Otra actividad: solo por Strava (como el running). Estado de la conexión, actividades llegadas y sincronizar ahora.
+function verOtras() {
+  abrirSheet();
+  const todas = csv('fuerza').rows.filter(r => String(r.fuente || '').startsWith('strava')).reverse().slice(0, 15);
+  const ETQ = { strava: ['st', 'por clasificar'], 'strava-ok': ['', 'clasificada'], 'strava-descartada': ['', 'descartada'] };
+  $('#sheet-title').textContent = 'Otra actividad';
+  $('#sheet-body').innerHTML = `<div class="card strava">
+      <div class="strava-head"><a class="strava-logo" href="https://www.strava.com/dashboard" target="_blank" rel="noopener">${ICON_STRAVA}</a>
+        <div><b>Strava conectado</b><span class="muted">Fútbol, pádel, gimnasio… llegan solos cada 3 h</span></div>
+        <i class="st-dot big on"></i></div>
+      <div class="stat-row">
+        <div><span>Recibidas</span><b>${csv('fuerza').rows.filter(r => String(r.fuente || '').startsWith('strava')).length}</b></div>
+        <div><span>Por clasificar</span><b>${porClasificar().length}</b></div>
+        <div><span>Comprobado</span><b id="st-run">—</b></div>
+      </div>
+      ${todas.length ? `<div class="st-list">${todas.map((x, i) => {
+        const [cls, txt] = pendienteFz(x) ? ETQ.strava : ETQ[x.fuente] || ETQ['strava-ok'];
+        return `<button class="item as-btn" data-ot="${i}">
+          <span class="date mini-date"><small>${DIAS[dow(x.fecha)]}</small><b>${+x.fecha.slice(8)}</b></span>
+          <span class="grow"><b class="cap">${esc(x.rutina)}</b> · ${esc(x.duracion_min)}'<br><small class="muted">${x.fc_media ? `FC ${esc(x.fc_media)}/${esc(x.fc_max || '?')}` : 'sin pulso'}${x.esfuerzo_rel ? ` · esfuerzo ${esc(x.esfuerzo_rel)}` : ''}</small></span>
+          <span class="tag ${cls}">${txt}</span></button>`;
+      }).join('')}</div>` : '<p class="muted">Aún no ha llegado ninguna actividad que no sea running.</p>'}
+      <button class="btn strava-btn" id="st-sync">${ICON_STRAVA} Sincronizar Strava</button>
+      <p class="muted">Graba la actividad con el reloj: al llegar te pedirá clasificarla (deporte o running) y APEX ajusta el plan.</p>
+    </div>`;
+  $$('[data-ot]').forEach(b => b.addEventListener('click', () => { const x = todas[+b.dataset.ot]; if (x.fuente === 'strava-descartada') return; cerrarSheet(); pantallaClasificar(x, 1); }));
+  ultimaSyncStrava();
+  $('#st-sync').addEventListener('click', sincronizarStrava);
+}
+// Comparten Running y Fuerza: última comprobación y sincronización bajo demanda (lanza el sync de GitHub Actions).
+function ultimaSyncStrava() {
+  repoApi('actions/workflows/strava-sync.yml/runs?per_page=1').then(async res => {
+    if (!res.ok) return;
+    const run = (await res.json()).workflow_runs?.[0]; if (!run || !$('#st-run')) return;
+    const min = Math.round((Date.now() - new Date(run.updated_at)) / 60000);
+    $('#st-run').textContent = run.conclusion && run.conclusion !== 'success' ? 'error' : min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
+  }).catch(() => {});
+}
+async function sincronizarStrava() {
+  const res = await repoApi('actions/workflows/strava-sync.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }).catch(() => null);
+  if (res?.status === 204) { toast('Sincronizando con Strava… (≈1 min)'); setTimeout(cargar, 75000); }
+  else toast('Para sincronizar desde aquí, añade a tu clave de GitHub el permiso "Actions: Read and write"');
 }
 // Apartado "Cambio de actividad": si el día cuenta, qué ganas, qué pierdes y a qué vigilar.
 function cambioHTML(s, v) {
@@ -1735,17 +1818,8 @@ function renderStrava(body, r) {
       <button class="btn strava-btn" id="st-sync">${ICON_STRAVA} Sincronizar ahora</button>
       <a class="btn ghost" href="https://www.strava.com/dashboard" target="_blank" rel="noopener">Abrir Strava</a>
     </div>`;
-  repoApi('actions/workflows/strava-sync.yml/runs?per_page=1').then(async res => {
-    if (!res.ok) return;
-    const run = (await res.json()).workflow_runs?.[0]; if (!run) return;
-    const min = Math.round((Date.now() - new Date(run.updated_at)) / 60000);
-    $('#st-run').textContent = run.conclusion && run.conclusion !== 'success' ? 'error' : min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
-  }).catch(() => {});
-  $('#st-sync').addEventListener('click', async () => {
-    const res = await repoApi('actions/workflows/strava-sync.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }).catch(() => null);
-    if (res?.status === 204) { toast('Sincronizando con Strava… (≈1 min)'); setTimeout(cargar, 75000); }
-    else toast('Para sincronizar desde aquí, añade a tu clave de GitHub el permiso "Actions: Read and write"');
-  });
+  ultimaSyncStrava();
+  $('#st-sync').addEventListener('click', sincronizarStrava);
 }
 async function repoApi(path, opts = {}) {
   return fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}/${path}`, {
