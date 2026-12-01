@@ -116,7 +116,7 @@
   function detectarCargaExterna({ actividades, ahora, config }) {
     const c = conConfig(config);
     const desde = ts(ahora) - c.ventana_horas * 3600e3;
-    const externas = actividades.filter(a => !c.tipos_excluidos.includes(a.tipo) && ts(a.inicio) >= desde && ts(a.inicio) <= ts(ahora));
+    const externas = actividades.filter(a => !c.tipos_excluidos.includes(a.tipo) && ts(a.inicio) >= desde && ts(a.inicio) <= ts(ahora) && num(a.min) <= 300);
     const reDia = {};
     for (const a of externas) reDia[a.inicio.slice(0, 10)] = (reDia[a.inicio.slice(0, 10)] || 0) + num(a.re);
     const detectadas = [];

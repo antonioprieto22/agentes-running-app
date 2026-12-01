@@ -1015,3 +1015,5 @@ button.hb-dia { width: 100%; font: inherit; color: inherit; text-align: left; cu
 input[type=range] { width: 100%; accent-color: var(--acc); }
 .umbrales { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .btn .li { width: 18px; height: 18px; vertical-align: -4px; }
+.cb-dep { display: grid; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.cb-dep b { font-size: 13px; }

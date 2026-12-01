@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.26.0';
+const VERSION = '2.26.1';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -1141,6 +1141,7 @@ function renderFuerza(hoy) {
   $('#btn-tabata').addEventListener('click', ev => porTiempo ? abrirTabata(ev, presetDesdeDetalle(sel.sesion, sel.detalle)) : abrirTabata(ev));
   $('#btn-rutinas').addEventListener('click', ev => verRutinas(ev));
   $('#btn-otra').addEventListener('click', () => { abrirSheet(); formOtra(); });
+  if (cambio) bindRenombrar(verS);
   $('#btn-historial').addEventListener('click', ev => verHistorialFuerza(ev, fz));
   $$('#rueda .next').forEach(c => { c.classList.add('pos0'); c.addEventListener('click', () => c.classList.toggle('flipped')); });
 }
@@ -1153,7 +1154,23 @@ function cambioHTML(s, v) {
       <span class="pill cb-${cls}">${cls === 'ok' ? '✓' : '◐'} ${txt}</span></div>
     ${v.prevista ? `<p class="muted">Carga ${fmt(v.carga)} frente a ~${fmt(v.cargaPrevista)} de la rutina prevista${v.estado === 'parcial' ? ': no es suficiente para dar el día por cumplido' : ''}.</p>` : ''}
     ${lista('Ganas', v.gana, 'gana')}${lista('Pierdes', v.pierde, 'pierde')}${lista('Ojo', v.ojo, 'ojo')}
+    ${s.fuente === 'strava' && RG.actividadDe(s.rutina).id === 'otra' ? `<div class="cb-dep"><b>¿Qué deporte era? (Strava lo llama "${esc(s.rutina)}")</b>
+      <div class="chips-sug">${['fútbol', 'pádel', 'baloncesto', 'gimnasio', 'bici', 'otra cosa'].map(x => `<button class="tag" data-dep="${x}">${x}</button>`).join('')}</div></div>` : ''}
   </div>`;
+}
+// Cambia el nombre de una actividad importada (todas las de ese día con el mismo nombre) para valorarla bien.
+function bindRenombrar(s) {
+  $$('[data-dep]').forEach(b => b.addEventListener('click', async () => {
+    const nuevo = b.dataset.dep === 'otra cosa' ? limpio(prompt('¿Qué actividad era?') || '') : b.dataset.dep;
+    if (!nuevo) return;
+    try {
+      await modify('fuerza', t => t.split('\n').map(l => {
+        const c = parseLine(l);
+        return c[0] === s.fecha && c[1] === s.rutina ? [c[0], nuevo, ...c.slice(2)].map(fmtField).join(',') : l;
+      }).join('\n'), `actividad ${s.fecha}: ${nuevo}`);
+      toast(`Actualizado: ${nuevo} ✓`); render();
+    } catch (e) { toast(e.message); }
+  }));
 }
 // Registrar otra actividad (fútbol, pádel, bici…) en lugar de la fuerza del plan. Muestra al momento qué ganas y qué pierdes.
 function formOtra() {
