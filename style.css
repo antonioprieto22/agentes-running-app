@@ -1017,3 +1017,22 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .btn .li { width: 18px; height: 18px; vertical-align: -4px; }
 .cb-dep { display: grid; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .cb-dep b { font-size: 13px; }
+
+/* ---------- 2.27: clasificar actividades de Strava · semana reajustada ---------- */
+.cl-card h3 { font-size: 26px; }
+.cl-paso { display: grid; gap: 10px; }
+.cl-paso[hidden] { display: none; }
+.cl-grupo { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #ff8a3d; text-align: left; margin-top: 4px; }
+.cl-grupo b { color: #fff; text-transform: none; letter-spacing: 0; }
+.cl-ops { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cl-ops.tres { grid-template-columns: repeat(3, 1fr); }
+.cl-op { padding: 14px 6px; border-radius: 16px; color: #fff; background: #161618; border: 1px solid #2a2a2e; text-transform: capitalize; transition: transform .15s; }
+.cl-op:active { transform: scale(.95); }
+.cl-op b { font-size: 15px; font-weight: 800; }
+.cl-op.on { border-color: #fc4c02; background: linear-gradient(160deg, rgba(252,76,2,.28), #161618); }
+.cl-km { display: grid; gap: 8px; text-align: left; color: #d6d6d6; }
+.cl-km[hidden] { display: none; }
+.cl-km input { margin-top: 4px; }
+.cb-reclas { margin-top: 2px; }
+.aj-dia { align-items: center; }
+.aj-dia.cambiado { border-color: rgba(234,179,8,.55); background: linear-gradient(160deg, rgba(234,179,8,.12), #0d0d0d 70%); }

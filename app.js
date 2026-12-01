@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.26.1';
+const VERSION = '2.27.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -825,7 +825,7 @@ function renderRun(hoy, dir) {
   // Con el logro del día hecho, la noria se esconde tras un botón negro.
   const ocultarRueda = hoyE && ruedaN && !verProx;
   const sig = pend[0], dSig = sig && new Date(sig.fecha + 'T12:00:00Z');
-  body.innerHTML = `${ajusteHTML(hoy)}${testRodHTML(hoy)}${chip}${recuperacionHTML()}
+  body.innerHTML = `${ajusteHTML(hoy)}${testCargaHTML(hoy)}${chip}${recuperacionHTML()}
     ${ocultarRueda ? `<button class="btn-negro" id="btn-prox">
         <span class="bn-sym">${SIMBOLO[tipoSesion(`${sig.sesion} ${sig.detalle}`)]}</span>
         <span class="grow"><b>Próximas sesiones</b><small>${sig.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[dSig.getUTCDay()]} · ${esc(sig.sesion)}</small></span>
@@ -869,13 +869,13 @@ function renderRun(hoy, dir) {
   if (ultima && !aUlt && !fallo && cfg.gemini) analizarAuto(ultima);
 }
 
-// ---------- Ajuste por carga externa (lo aplica el sync de Strava; aquí se ve y se hace el test de rodillas) ----------
+// ---------- Exceso de carga por actividad externa (lo aplica el sync de Strava; aquí se ve y se hace el test de carga) ----------
 const leerJSON = (t, def) => { try { return t ? JSON.parse(t) : def; } catch { return def; } };
 const ajustesLog = () => memoizar('ajustes', D.ajustes?.text || '', t => leerJSON(t, []));
 const cargaCfg = () => memoizar('cargaCfg', D.cargaCfg?.text || '', t => leerJSON(t, {}));
 // Ajuste vigente: el último que aún afecta a hoy o a días siguientes.
 const ajusteVigente = hoy => { const a = ajustesLog().at(-1); return a && a.cambios.some(c => c.fecha >= hoy) ? a : null; };
-const testPendiente = hoy => planRows().find(x => x.fecha >= hoy && /test de rodillas antes de salir/i.test(x.detalle));
+const testPendiente = hoy => planRows().find(x => x.fecha >= hoy && /test de (carga|rodillas) antes de salir/i.test(x.detalle));
 const kmDe = det => num((det.match(/(\d+(?:[.,]\d+)?)\s*km/) || [])[1]);
 const ddmm = f => `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}`;
 const ratioTxt = a => a.ratio != null ? `×${String(a.ratio.toFixed(1)).replace('.', ',')} tu última tirada` : 'ratio n/d';
@@ -883,85 +883,86 @@ const ratioTxt = a => a.ratio != null ? `×${String(a.ratio.toFixed(1)).replace(
 function ajusteHTML(hoy) {
   const a = ajusteVigente(hoy);
   if (!a) return '';
-  const min = a.actividades.reduce((s, x) => s + num(x.min), 0), nombres = [...new Set(a.actividades.map(x => x.nombre || x.tipo))].join(' + ');
+  const min = a.actividades.reduce((s, x) => s + num(x.min), 0);
   return `<button class="analysis-chip mid aj-chip ${a.nivel === 'muy alta' ? 'muy' : ''}" id="chip-aj">${ICO.aviso}
-    <span class="grow"><b>Plan reajustado · carga ${esc(a.nivel)}</b><small>${esc(nombres)} · ${min}' · ${ratioTxt(a)} · ${a.cambios.length} días cambiados</small></span><span class="bn-arrow">›</span></button>`;
+    <span class="grow"><b>Plan reajustado · ${esc(RG.nombreNivel(a.nivel).toLowerCase())}</b><small>${a.actividades.length} ${a.actividades.length > 1 ? 'actividades' : 'actividad'} · ${min}' · ${ratioTxt(a)}</small></span><span class="bn-arrow">›</span></button>`;
 }
-function testRodHTML(hoy) {
+function testCargaHTML(hoy) {
   const p = testPendiente(hoy);
   if (!p) return '';
-  const d = new Date(p.fecha + 'T12:00:00Z');
   return `<button class="btn-negro test-rod" id="btn-test"><span class="bn-sym">${ICO.rodilla}</span>
-    <span class="grow"><b>Test de rodillas</b><small>Antes de la tirada del ${p.fecha === hoy ? 'hoy' : DIAS_LARGOS[d.getUTCDay()]} · ${kmTxt(kmDe(p.detalle))} km en juego</small></span><span class="bn-arrow">›</span></button>`;
+    <span class="grow"><b>Test de carga</b><small>Antes de la tirada del ${p.fecha === hoy ? 'hoy' : DIAS_LARGOS[dow(p.fecha)]} · ${kmTxt(kmDe(p.detalle))} km en juego</small></span><span class="bn-arrow">›</span></button>`;
 }
 function bindAjuste(hoy) {
   $('#chip-aj')?.addEventListener('click', ev => verAjuste(ev, ajusteVigente(hoy)));
-  $('#btn-test')?.addEventListener('click', () => { abrirSheet(); formTestRodillas(testPendiente(hoy)); });
+  $('#btn-test')?.addEventListener('click', () => { abrirSheet(); formTestCarga(testPendiente(hoy)); });
 }
-// Capa a pantalla completa: qué se detectó, ratio, semana reajustada día a día, test de rodillas e historial.
+// Capa a pantalla completa: qué se detectó y cómo queda la semana (solo lo nuevo, una línea por día), test de carga e historial.
 function verAjuste(ev, a) {
   if (!a) a = ajustesLog().at(-1);
-  if (!a) return toast('Aún no hay ajustes por carga externa');
+  if (!a) return toast('Aún no hay ajustes por exceso de carga');
   const { fecha: hoy } = ahora(), p = testPendiente(hoy), log = ajustesLog();
+  const lun = lunes(a.cambios[0]?.fecha || hoy), cambiados = new Set(a.cambios.map(c => c.fecha));
+  const semana = Array.from({ length: 7 }, (_, i) => addDays(lun, i)).map(f => {
+    const x = planRows().find(r => r.fecha === f);
+    const det = x && esSesion(x) ? RG.limpiarDetalle(x.detalle).split(/\s+·\s+/)[0] : '';
+    return `<div class="im-item aj-dia ${cambiados.has(f) ? 'cambiado' : ''}"><span class="im-day">${DIAS[dow(f)]} ${ddmm(f)}</span>
+      <span><b class="cap">${esc(x ? x.sesion : 'descanso')}</b>${det ? ` · ${esc(det)}` : ''}</span></div>`;
+  }).join('');
   const cerrar = abrirCapa(ev, 'im-aj', `
     <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
     <div class="im-content">
-      <div class="im-hero"><span class="sym big">${ICO.aviso}</span><b class="im-km" style="font-size:36px">Carga ${esc(a.nivel)}</b>
+      <div class="im-hero"><span class="sym big">${ICO.aviso}</span><b class="im-km" style="font-size:36px">${esc(RG.nombreNivel(a.nivel))}</b>
         <span class="im-sub">${esc(ratioTxt(a))}${a.tirada ? ` (${a.re_total} / ${a.tirada.re})` : ''}</span></div>
       <section class="im-sec"><h4>${ic('corazon')} Qué detecté (Strava)</h4>
-        ${a.actividades.map(x => `<div class="im-item"><span class="im-day">${DIAS[dow(x.inicio.slice(0, 10))]} ${ddmm(x.inicio)} ${x.inicio.slice(11)}</span>
-          <span><b>${esc(x.nombre || x.tipo)}</b> · ${x.min}'<br><small>FC ${x.fc_media ?? '?'} / máx ${x.fc_max ?? '?'} · esfuerzo relativo ${x.re ?? '?'}${x.motivos ? ` · ${esc(x.motivos.join(' · '))}` : ''}</small></span></div>`).join('')}
+        ${a.actividades.map(x => `<div class="im-item"><span class="im-day">${DIAS[dow(x.inicio.slice(0, 10))]} ${ddmm(x.inicio)}</span>
+          <span><b>${x.min}'</b> · FC ${x.fc_media ?? '?'}/${x.fc_max ?? '?'} · esfuerzo ${x.re ?? '?'}</span></div>`).join('')}
       </section>
-      <section class="im-sec plan"><h4>${ic('calendario')} Semana reajustada</h4>
-        ${a.cambios.map(k => `<div class="im-item"><span class="im-day">${DIAS[dow(k.fecha)]} ${ddmm(k.fecha)}</span>
-          <span><b>${esc(RG.resumenCambio(k))}</b><br><small>Antes: ${esc(k.antes.sesion)} · ${esc(k.antes.detalle)}</small></span></div>`).join('')}
-        <p class="im-mot">El volumen perdido no se recupera ni se suma a otros días.</p>
-      </section>
-      <section class="im-sec falta"><h4>${ICO.rodilla} Test de rodillas antes de la tirada</h4>
-        <p class="im-mot">Dolor 0–10 al <b>bajar escalones</b> y en <b>sentadilla a una pierna</b>: 0–2 distancia completa · 3–4 −25 % · ≥5 no correr.</p>
-        ${a.test_rodillas ? `<p class="im-mot">Hecho el ${ddmm(a.test_rodillas.fecha)}: dolor ${a.test_rodillas.dolor}/10 → <b>${esc(a.test_rodillas.texto)}</b></p>` : ''}
-        ${p ? '<button class="btn primary" id="aj-test">Hacer el test ahora</button>' : ''}
-      </section>
-      ${log.length > 1 ? `<section class="im-sec"><h4>${ic('nota')} Historial de ajustes</h4>
-        ${log.slice(0, -1).reverse().map(x => `<div class="im-item"><span class="im-day">${ddmm(x.fecha)}</span><span><b>Carga ${esc(x.nivel)}</b> · ${esc(x.actividades.map(y => y.nombre || y.tipo).join(' + '))}<br><small>${esc(x.reglas.join(' · '))}</small></span></div>`).join('')}
+      <section class="im-sec plan"><h4>${ic('calendario')} Semana reajustada</h4>${semana}</section>
+      ${p || a.test_carga ? `<section class="im-sec falta"><h4>${ICO.rodilla} Test de carga</h4>
+        ${a.test_carga ? `<p class="im-mot">Hecho el ${ddmm(a.test_carga.fecha)}: ${a.test_carga.nota}/10 → <b>${esc(a.test_carga.texto)}</b></p>` : ''}
+        ${p ? '<button class="btn primary" id="aj-test">Hacer el test de carga</button>' : ''}
+      </section>` : ''}
+      ${log.length > 1 ? `<section class="im-sec"><h4>${ic('nota')} Historial</h4>
+        ${log.slice(0, -1).reverse().map(x => `<div class="im-item"><span class="im-day">${ddmm(x.fecha)}</span><span><b>${esc(RG.nombreNivel(x.nivel))}</b> · ${x.actividades.reduce((s, y) => s + num(y.min), 0)}'</span></div>`).join('')}
       </section>` : ''}
     </div>`);
-  $('#aj-test')?.addEventListener('click', () => { cerrar(); abrirSheet(); formTestRodillas(p); });
+  $('#aj-test')?.addEventListener('click', () => { cerrar(); abrirSheet(); formTestCarga(p); });
 }
-// Test de rodillas: el peor dolor de las dos pruebas decide la tirada y se guarda en el plan y en el log.
-function formTestRodillas(p) {
+// Test de carga antes de la tirada: tres notas 0–10; manda la peor. Se guarda en el plan y en el registro de ajustes.
+const PREGUNTAS_CARGA = [['piernas', 'Piernas cargadas o fatiga'], ['escalones', 'Molestia bajando escalones'], ['sentadilla', 'Molestia en sentadilla a una pierna']];
+function formTestCarga(p) {
   if (!p) return toast('No hay tirada pendiente de test');
   const km = kmDe(p.detalle);
-  $('#sheet-title').textContent = 'Test de rodillas';
+  $('#sheet-title').textContent = 'Test de carga';
   $('#sheet-body').innerHTML = `<div class="stack">
-    <p class="muted">Antes de la ${esc(p.sesion)} del ${DIAS_LARGOS[dow(p.fecha)]} (${kmTxt(km)} km). Puntúa el dolor de 0 (nada) a 10 (máximo).</p>
-    <label>Bajando escalones · <b id="t-v1">0</b>/10<input id="t-1" type="range" min="0" max="10" step="1" value="0"></label>
-    <label>Sentadilla a una pierna · <b id="t-v2">0</b>/10<input id="t-2" type="range" min="0" max="10" step="1" value="0"></label>
+    <p class="muted">Antes de la ${esc(p.sesion)} del ${DIAS_LARGOS[dow(p.fecha)]} (${kmTxt(km)} km). Puntúa de 0 (nada) a 10 (máximo).</p>
+    ${PREGUNTAS_CARGA.map(([k, l]) => `<label>${l} · <b id="t-v-${k}">0</b>/10<input id="t-${k}" type="range" min="0" max="10" step="1" value="0"></label>`).join('')}
     <div class="card test-res" id="t-res"></div>
     <button class="btn primary" id="t-save">Aplicar a la tirada</button></div>`;
   const calc = () => {
-    const d1 = +$('#t-1').value, d2 = +$('#t-2').value, dolor = Math.max(d1, d2);
-    $('#t-v1').textContent = d1; $('#t-v2').textContent = d2;
-    const r = RG.testRodillas(dolor, km, cargaCfg());
+    const notas = Object.fromEntries(PREGUNTAS_CARGA.map(([k]) => [k, +$(`#t-${k}`).value]));
+    PREGUNTAS_CARGA.forEach(([k]) => ($(`#t-v-${k}`).textContent = notas[k]));
+    const nota = Math.max(...Object.values(notas)), r = RG.testCarga(nota, km, cargaCfg());
     $('#t-res').className = `card test-res ${r.accion === 'completa' ? 'ok' : r.accion === 'reducir' ? 'mid' : 'bad'}`;
-    $('#t-res').innerHTML = `<b>Dolor ${dolor}/10 → ${esc(r.texto)}</b>`;
-    return { d1, d2, dolor, r };
+    $('#t-res').innerHTML = `<b>${nota}/10 → ${esc(r.texto)}</b>`;
+    return { notas, nota, r };
   };
-  $$('#t-1, #t-2').forEach(i => i.addEventListener('input', calc));
+  PREGUNTAS_CARGA.forEach(([k]) => $(`#t-${k}`).addEventListener('input', calc));
   calc();
   $('#t-save').addEventListener('click', async () => {
-    const { d1, d2, dolor, r } = calc(), { fecha } = ahora();
-    const marca = /test de rodillas antes de salir/i;
+    const { notas, nota, r } = calc(), { fecha } = ahora();
+    const marca = /test de (carga|rodillas) antes de salir/i;
     const nueva = r.accion === 'no correr'
-      ? { ...p, sesion: 'descanso', detalle: `test de rodillas ${dolor}/10: no correr · si el dolor sigue, consulta a un profesional · ${RG.MARCA} (era ${p.sesion} ${kmTxt(km)} km)` }
-      : { ...p, detalle: p.detalle.replace(/(\d+(?:[.,]\d+)?)\s*km/, `${String(r.km.toFixed(1)).replace('.', ',')} km`).replace(marca, `test de rodillas ${dolor}/10 → ${r.accion === 'completa' ? 'completa' : '−25 %'}`) };
+      ? { ...p, sesion: 'descanso', detalle: `test de carga ${nota}/10: no correr · ${RG.MARCA} (era ${p.sesion} ${kmTxt(km)} km)` }
+      : { ...p, detalle: p.detalle.replace(/(\d+(?:[.,]\d+)?)\s*km/, `${String(r.km.toFixed(1)).replace('.', ',')} km`).replace(marca, `test de carga ${nota}/10 → ${r.accion === 'completa' ? 'completa' : '−25 %'}`) };
     try {
-      await modify('plan', t => t.split('\n').map(l => l.startsWith(`| ${p.fecha} |`) ? `| ${nueva.fecha} | ${nueva.dia} | ${nueva.sesion} | ${nueva.detalle} |` : l).join('\n'), `test de rodillas ${dolor}/10 (${r.accion})`);
+      await modify('plan', t => RG.cambiarFilas(t, [nueva]), `test de carga ${nota}/10 (${r.accion})`);
       await modify('ajustes', t => {
         const log = leerJSON(t, []), a = [...log].reverse().find(x => x.cambios.some(c => c.fecha === p.fecha));
-        if (a) a.test_rodillas = { fecha, escalones: d1, sentadilla: d2, dolor, accion: r.accion, km: r.km, texto: r.texto };
+        if (a) a.test_carga = { fecha, ...notas, nota, accion: r.accion, km: r.km, texto: r.texto };
         return JSON.stringify(log, null, 1);
-      }, 'log del test de rodillas');
+      }, 'registro del test de carga');
       cerrarSheet(); toast(`Tirada: ${r.texto}`); render();
     } catch (e) { toast(e.message); }
   });
@@ -1033,7 +1034,7 @@ function arrancarRecuperacion() {
 function tarjetaHTML(x, i, hoy) {
   const d = new Date(x.fecha + 'T12:00:00Z'), t = tipoSesion(`${x.sesion} ${x.detalle}`);
   const cuando = x.fecha === hoy ? 'Hoy' : x.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[d.getUTCDay()];
-  const partes = x.detalle.split(/\s+\+\s+|\s+·\s+/).filter(Boolean);
+  const partes = RG.limpiarDetalle(x.detalle).split(/\s+\+\s+|\s+·\s+/).filter(Boolean);
   const fichas = partes.map(fichaDetalle);
   const porTiempo = /\d+\s*s\b|rondas/.test(norm(x.detalle)) && t === 'fuerza';
   return `<div class="next t-${t}" data-i="${i}"><div class="flip">
@@ -1070,9 +1071,14 @@ const pendRun = hoy => {
 const esFuerza = x => /fuerza/.test(norm(x.sesion));
 // Sesión de fuerza u otra actividad (fútbol, pádel…) valorada frente al plan de ese día.
 const planDia = f => planRows().find(x => x.fecha === f && esFuerza(x)) || planRows().find(x => x.fecha === f);
-const valorarFz = s => RG.valorarSesion({ fila: s, planHoy: planDia(s.fecha), planManana: planDia(addDays(s.fecha, 1)), molestias: perfil().molestias });
-const cuentaFz = s => valorarFz(s).estado !== 'parcial';   // prevista, cambio que cumple o actividad extra
-const fzOk = () => memoizar('fzOk', (D.fuerza?.text || '') + (D.plan?.text || ''), () => new Set(csv('fuerza').rows.filter(cuentaFz).map(s => s.fecha)));
+// Filas de fuerza/otras actividades: las descartadas no cuentan; las de Strava sin identificar esperan a que las clasifiques.
+const fzRows = () => csv('fuerza').rows.filter(r => r.fuente !== 'strava-descartada');
+const pendienteFz = r => r.fuente === 'strava' && RG.actividadDe(r.rutina).id === 'otra';
+const porClasificar = () => fzRows().filter(pendienteFz);
+const fechaPlanFz = s => s.sustituye || s.fecha;   // día de fuerza al que sustituye (puede ser el anterior o el siguiente)
+const valorarFz = s => RG.valorarSesion({ fila: s, planHoy: planDia(fechaPlanFz(s)), planManana: planDia(addDays(s.fecha, 1)), molestias: perfil().molestias });
+const cuentaFz = s => !pendienteFz(s) && valorarFz(s).estado !== 'parcial';   // prevista, cambio que cumple o actividad extra
+const fzOk = () => memoizar('fzOk', (D.fuerza?.text || '') + (D.plan?.text || ''), () => new Set(fzRows().filter(cuentaFz).flatMap(s => [s.fecha, fechaPlanFz(s)])));
 const ESTADO_FZ = { prevista: ['ok', 'Rutina prevista'], cumple: ['ok', 'Cumple el día'], parcial: ['mid', 'Parcial: no llega'], extra: ['ok', 'Actividad extra'] };
 const MINI = {
   run: '<svg viewBox="0 0 24 24" class="mini-ico"><circle cx="15" cy="4" r="2" class="f"/><path d="M13.5 7.5l-3 6 3.5 2.5-1.5 5M10.5 13.5l-4 2-2.5-1M7.5 10l3.5-2.5 3.5 1.5 2 3"/></svg>',
@@ -1080,7 +1086,7 @@ const MINI = {
 };
 function semanaHTML(hoy) {
   const plan = planRows(), lun = lunes(hoy);
-  const runH = new Set(csv('entrenos').rows.map(e => e.fecha)), fzH = new Set(csv('fuerza').rows.map(s => s.fecha)), fzC = fzOk();
+  const runH = new Set(csv('entrenos').rows.map(e => e.fecha)), fzH = new Set(fzRows().flatMap(s => [s.fecha, fechaPlanFz(s)])), fzC = fzOk();
   return `<div class="semana">${[...'LMXJVSD'].map((l, i) => {
     const f = addDays(lun, i), rows = plan.filter(x => x.fecha === f);
     const run = rows.some(esSesion) || runH.has(f), fz = rows.some(esFuerza) || fzH.has(f);
@@ -1113,9 +1119,9 @@ function rutinas() {
   return [...(D.rutinas?.text || '').matchAll(/^## (.+)$/gm)].map(m => m[1].trim()).filter(n => !n.startsWith('<'));
 }
 function renderFuerza(hoy) {
-  const plan = planRows(), fz = csv('fuerza').rows;
+  const plan = planRows(), fz = fzRows(), pend = porClasificar();
   const hechas = fzOk();   // días con la fuerza cumplida (rutina, o cambio por otra actividad suficiente)
-  const dVer = fuerzaSel || hoy, verS = fz.filter(s => s.fecha === dVer).at(-1), vVer = verS && valorarFz(verS);
+  const dVer = fuerzaSel || hoy, verS = fz.filter(s => !pendienteFz(s) && (s.fecha === dVer || s.sustituye === dVer)).at(-1), vVer = verS && valorarFz(verS);
   const prox = plan.filter(x => esFuerza(x) && (x.fecha > hoy || (x.fecha === hoy && !hechas.has(hoy))));
   const sel = (fuerzaSel && plan.find(x => x.fecha === fuerzaSel && esFuerza(x))) || prox[0];
   // Si la sesión es por tiempo (core), el contador se abre ya programado con ella.
@@ -1132,7 +1138,7 @@ function renderFuerza(hoy) {
       <div class="rueda fz-una" id="rueda">${tarjetaHTML({ ...sel, sesion: sel.sesion.replace(/^descanso \+ /, '') }, 0, hoy)}</div>`
       : '<div class="empty card">Sin sesiones de fuerza en el plan.</div>'}
     <button class="btn-negro tb-acceso" id="btn-tabata"><span class="bn-sym">${ICO.play}</span><span class="grow"><b>Comienza tu entrenamiento</b></span><span class="bn-arrow">›</span></button>
-    <button class="btn-negro" id="btn-otra"><span class="bn-sym">${ICO.balon}</span><span class="grow"><b>Otra actividad</b><small>¿Fútbol, pádel…? Cámbiala por la fuerza de hoy</small></span><span class="bn-arrow">›</span></button>
+    ${pend.length ? `<button class="btn-negro" id="btn-clasificar"><span class="bn-sym">${ICO.balon}</span><span class="grow"><b>${pend.length === 1 ? 'Actividad por clasificar' : `${pend.length} actividades por clasificar`}</b><small>${esc(pend[0].rutina)} · ${diaMes(pend[0].fecha)} (Strava)</small></span><span class="bn-arrow">›</span></button>` : ''}
     <div class="fz-botones">
       <button class="btn-negro fz-b" id="btn-rutinas"><span class="bn-sym">${SIMBOLO.fuerza}</span><b>Mis rutinas</b></button>
       <button class="btn-negro fz-b" id="btn-historial"><span class="bn-sym">${ic('calendario')}</span><b>Historial</b></button>
@@ -1140,8 +1146,8 @@ function renderFuerza(hoy) {
   bindSemana(hoy);
   $('#btn-tabata').addEventListener('click', ev => porTiempo ? abrirTabata(ev, presetDesdeDetalle(sel.sesion, sel.detalle)) : abrirTabata(ev));
   $('#btn-rutinas').addEventListener('click', ev => verRutinas(ev));
-  $('#btn-otra').addEventListener('click', () => { abrirSheet(); formOtra(); });
-  if (cambio) bindRenombrar(verS);
+  $('#btn-clasificar')?.addEventListener('click', () => pantallaClasificar(pend[0], pend.length));
+  $('#cb-reclas')?.addEventListener('click', () => pantallaClasificar(verS, 1));
   $('#btn-historial').addEventListener('click', ev => verHistorialFuerza(ev, fz));
   $$('#rueda .next').forEach(c => { c.classList.add('pos0'); c.addEventListener('click', () => c.classList.toggle('flipped')); });
 }
@@ -1150,61 +1156,119 @@ function cambioHTML(s, v) {
   const [cls, txt] = ESTADO_FZ[v.estado];
   const lista = (tit, xs, k) => xs.length ? `<div class="cb-grupo ${k}"><b>${tit}</b>${xs.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '';
   return `<div class="card cambio">
-    <div class="cb-head"><span>${v.prevista ? `En lugar de <b class="cap">${esc(v.prevista)}</b>` : 'No había fuerza prevista'}</span>
+    <div class="cb-head"><span>${v.prevista ? `En lugar de <b class="cap">${esc(v.prevista)}</b>${s.sustituye && s.sustituye !== s.fecha ? ` del ${DIAS_LARGOS[dow(s.sustituye)]} ${diaMes(s.sustituye)}` : ''}` : 'No había fuerza prevista'}</span>
       <span class="pill cb-${cls}">${cls === 'ok' ? '✓' : '◐'} ${txt}</span></div>
     ${v.prevista ? `<p class="muted">Carga ${fmt(v.carga)} frente a ~${fmt(v.cargaPrevista)} de la rutina prevista${v.estado === 'parcial' ? ': no es suficiente para dar el día por cumplido' : ''}.</p>` : ''}
     ${lista('Ganas', v.gana, 'gana')}${lista('Pierdes', v.pierde, 'pierde')}${lista('Ojo', v.ojo, 'ojo')}
-    ${s.fuente === 'strava' && RG.actividadDe(s.rutina).id === 'otra' ? `<div class="cb-dep"><b>¿Qué deporte era? (Strava lo llama "${esc(s.rutina)}")</b>
-      <div class="chips-sug">${['fútbol', 'pádel', 'baloncesto', 'gimnasio', 'bici', 'otra cosa'].map(x => `<button class="tag" data-dep="${x}">${x}</button>`).join('')}</div></div>` : ''}
+    ${String(s.fuente || '').startsWith('strava') ? '<button class="btn ghost cb-reclas" id="cb-reclas">Reclasificar esta actividad</button>' : ''}
   </div>`;
 }
-// Cambia el nombre de una actividad importada (todas las de ese día con el mismo nombre) para valorarla bien.
-function bindRenombrar(s) {
-  $$('[data-dep]').forEach(b => b.addEventListener('click', async () => {
-    const nuevo = b.dataset.dep === 'otra cosa' ? limpio(prompt('¿Qué actividad era?') || '') : b.dataset.dep;
-    if (!nuevo) return;
+
+// ---------- Actividades de Strava sin identificar: pantalla de clasificación al abrir la app ----------
+// Tres opciones: clasificar (running o deporte), descartar o guardar para más tarde.
+//  · Running → pasa a tus entrenos y la sesión de ese tipo de la semana se adelanta o pospone a ese día.
+//  · Deporte → sustituye a la fuerza de ese día (o la del anterior o el siguiente).
+let clasificando = false;
+const aplazadasFz = new Set();   // «Más tarde»: no se vuelve a preguntar hasta reabrir la app
+function revisarClasificar() {
+  if (clasificando) return true;
+  const p = porClasificar().filter(r => !aplazadasFz.has(r.strava_id));
+  if (!p.length) return false;
+  pantallaClasificar(p[0], p.length);
+  return true;
+}
+const DEPORTES = ['fútbol', 'pádel', 'tenis', 'baloncesto', 'gimnasio', 'bici', 'natación', 'yoga'];
+const RUNNING = [['rodaje', 'Rodaje'], ['series', 'Series'], ['tirada', 'Tirada']];
+// Días de fuerza ya cubiertos (rutina hecha o ya sustituida por otra actividad), sin contar la actividad s.
+const fuerzaCubierta = s => fzRows().filter(r => r.strava_id !== s.strava_id && !pendienteFz(r))
+  .map(r => r.sustituye || (RG.esRutina(r.rutina) ? r.fecha : '')).filter(Boolean);
+function pantallaClasificar(s, n) {
+  clasificando = true;
+  const v = document.createElement('div');
+  v.className = 'enc';
+  const destino = RG.fuerzaASustituir(planRows(), s.fecha, fuerzaCubierta(s));
+  v.innerHTML = `<div class="enc-card cl-card">
+      <span class="enc-tag">Nueva actividad de Strava · ${DIAS_LARGOS[dow(s.fecha)]} ${diaMes(s.fecha)}${n > 1 ? ` · 1 de ${n}` : ''}</span>
+      <h3 class="cap">${esc(s.rutina)}</h3>
+      <p>${esc(s.duracion_min)}'${s.fc_media ? ` · FC ${esc(s.fc_media)}/${esc(s.fc_max || '?')}` : ''}${s.esfuerzo_rel ? ` · esfuerzo ${esc(s.esfuerzo_rel)}` : ''}${num(s.km) ? ` · ${kmTxt(s.km)} km` : ''}</p>
+      <div class="cl-paso" id="cl-1">
+        <button class="enc-ok" id="cl-clas">Clasificar entrenamiento</button>
+        <button class="enc-no" id="cl-desc">Descartar entrenamiento</button>
+        <button class="enc-no" id="cl-luego">Guardar para más tarde</button>
+      </div>
+      <div class="cl-paso" id="cl-2" hidden>
+        <span class="cl-grupo">Running · se adelanta o pospone la sesión de la semana</span>
+        <div class="cl-ops tres">${RUNNING.map(([k, l]) => `<button class="cl-op" data-run="${k}"><b>${l}</b></button>`).join('')}</div>
+        <div class="cl-km" id="cl-km" hidden>
+          <label>Distancia (km)<input id="cl-km-v" type="number" inputmode="decimal" step="0.01" value="${num(s.km) || ''}" placeholder="8,5"></label>
+          <button class="enc-ok" id="cl-run-ok">Guardar</button>
+        </div>
+        <span class="cl-grupo">Otro deporte · ${destino ? `sustituye a <b>${esc(destino.sesion)}</b> (${DIAS_LARGOS[dow(destino.fecha)]})` : 'sin fuerza cerca: cuenta como extra'}</span>
+        <div class="cl-ops">${DEPORTES.map(d => `<button class="cl-op" data-dep="${d}"><b>${d}</b></button>`).join('')}<button class="cl-op" data-dep="otra"><b>otra…</b></button></div>
+        <button class="enc-no" id="cl-atras">Volver</button>
+      </div>
+    </div>`;
+  document.body.appendChild(v);
+  requestAnimationFrame(() => v.classList.add('on'));
+  navigator.vibrate?.(30);
+  const cerrar = () => { v.classList.remove('on'); setTimeout(() => { v.remove(); clasificando = false; render(); }, 300); };
+  const ocupado = txt => { $$('button', v).forEach(b => (b.disabled = true)); toast(txt); };
+  $('#cl-clas', v).addEventListener('click', () => { $('#cl-1', v).hidden = true; $('#cl-2', v).hidden = false; });
+  $('#cl-atras', v).addEventListener('click', () => { $('#cl-2', v).hidden = true; $('#cl-1', v).hidden = false; });
+  $('#cl-luego', v).addEventListener('click', () => { aplazadasFz.add(s.strava_id); cerrar(); });
+  $('#cl-desc', v).addEventListener('click', async () => {
+    ocupado('Descartando…');
+    try { await cambiarFilaFz(s, { fuente: 'strava-descartada' }, `descarta actividad ${s.fecha}`); toast('Actividad descartada ✓'); } catch (e) { toast(e.message); }
+    cerrar();
+  });
+  let tipoRun = null;
+  $$('[data-run]', v).forEach(b => b.addEventListener('click', () => {
+    tipoRun = b.dataset.run;
+    $$('[data-run]', v).forEach(x => x.classList.toggle('on', x === b));
+    $('#cl-km', v).hidden = false; $('#cl-km-v', v).focus();
+  }));
+  $('#cl-run-ok', v).addEventListener('click', async () => {
+    const km = num($('#cl-km-v', v).value);
+    if (!km) return toast('Indica los km');
+    ocupado('Guardando…');
+    try { toast(await clasificarRunning(s, tipoRun, km)); } catch (e) { toast(e.message); }
+    cerrar();
+  });
+  $$('[data-dep]', v).forEach(b => b.addEventListener('click', async () => {
+    const dep = b.dataset.dep === 'otra' ? limpio(prompt('¿Qué actividad era?') || '') : b.dataset.dep;
+    if (!dep) return;
+    ocupado('Guardando…');
     try {
-      await modify('fuerza', t => t.split('\n').map(l => {
-        const c = parseLine(l);
-        return c[0] === s.fecha && c[1] === s.rutina ? [c[0], nuevo, ...c.slice(2)].map(fmtField).join(',') : l;
-      }).join('\n'), `actividad ${s.fecha}: ${nuevo}`);
-      toast(`Actualizado: ${nuevo} ✓`); render();
+      await cambiarFilaFz(s, { rutina: dep, fuente: 'strava-ok', sustituye: destino?.fecha || '' }, `actividad ${s.fecha}: ${dep}`);
+      toast(destino ? `${dep}: sustituye a ${destino.sesion} ✓` : `${dep}: actividad extra ✓`);
     } catch (e) { toast(e.message); }
+    cerrar();
   }));
 }
-// Registrar otra actividad (fútbol, pádel, bici…) en lugar de la fuerza del plan. Muestra al momento qué ganas y qué pierdes.
-function formOtra() {
-  const { fecha } = ahora(), plan = planDia(fecha);
-  const SUG = ['fútbol', 'pádel', 'tenis', 'baloncesto', 'bici', 'natación', 'gimnasio', 'yoga', 'escalada', 'senderismo'];
-  $('#sheet-title').textContent = 'Otra actividad';
-  $('#sheet-body').innerHTML = `<div class="stack">
-    ${plan && esFuerza(plan) ? `<p class="muted">Hoy tocaba <b>${esc(plan.sesion)}</b>. Si lo cambias, APEX valora si es suficiente.</p>` : ''}
-    <label>Actividad<input id="o-act" list="o-sug" placeholder="fútbol" autocapitalize="off"></label>
-    <datalist id="o-sug">${SUG.map(x => `<option value="${x}">`).join('')}</datalist>
-    <div class="chips-sug">${SUG.slice(0, 6).map(x => `<button class="tag" data-sug="${x}">${x}</button>`).join('')}</div>
-    <div class="row2"><label>Fecha<input id="o-f" type="date" value="${fecha}"></label>
-      <label>Duración (min)<input id="o-min" type="number" inputmode="numeric" placeholder="60"></label></div>
-    <label>Esfuerzo (RPE 1–10)<input id="o-rpe" type="number" inputmode="numeric" min="1" max="10" placeholder="6"></label>
-    <label>Notas / molestias<input id="o-notas" placeholder="p. ej. partido con amigos, rodillas bien"></label>
-    <div id="o-prev"></div>
-    <button class="btn primary" id="o-save">Guardar actividad</button>
-    <p class="muted">Si la grabas con el reloj, llega sola desde Strava (cada 3 h).</p></div>`;
-  const fila = () => ({ fecha: $('#o-f').value, rutina: limpio($('#o-act').value), duracion_min: Math.round(num($('#o-min').value)), rpe: Math.round(num($('#o-rpe').value)) || '', notas: limpio($('#o-notas').value) });
-  const previa = () => {
-    const f = fila();
-    $('#o-prev').innerHTML = f.rutina && f.duracion_min ? cambioHTML(f, valorarFz({ ...f, carga: f.rpe ? f.rpe * f.duracion_min : '' })) : '';
+// Cambia campos de la fila de una actividad (por su id de Strava).
+const cambiarFilaFz = (s, campos, msg) => modify('fuerza', t => {
+  const { header, rows } = parseCsv(t);
+  const r = rows.find(x => x.strava_id === s.strava_id);
+  return r ? t.split('\n').map(l => (l === r._raw ? toLine(header, { ...r, ...campos }) : l)).join('\n') : t;
+}, msg);
+// Era running: pasa a entrenos (sale de fuerza) y la sesión de ese tipo de la semana se adelanta o pospone a ese día.
+async function clasificarRunning(s, tipo, km) {
+  const min = num(s.duracion_min), { header } = csv('entrenos');
+  const est = /rpe est/.test(s.notas || '');
+  const fila = {
+    fecha: s.fecha, tipo, distancia_km: km, duracion_min: min, ritmo_min_km: segTxt((min / km) * 60), desnivel_m: '',
+    fc_media: s.fc_media, rpe: s.rpe, carga: s.carga,
+    notas: limpio(`${(s.notas || '').replace(/\s*·\s*rpe est\. por FC/, '')} · clasificada como ${tipo}${est ? ' (rpe est.)' : ''}`),
+    fuente: 'strava', strava_id: s.strava_id,
   };
-  $$('#sheet-body input').forEach(i => i.addEventListener('input', previa));
-  $$('[data-sug]').forEach(b => b.addEventListener('click', () => { $('#o-act').value = b.dataset.sug; previa(); }));
-  $('#o-save').addEventListener('click', async () => {
-    const f = fila();
-    if (!f.rutina) return toast('Indica la actividad');
-    if (!f.duracion_min) return toast('Indica la duración');
-    const { header } = csv('fuerza');
-    const r = { ...f, carga: f.rpe ? f.rpe * f.duracion_min : '', fuente: 'manual' };
-    try { await appendLines('fuerza', [toLine(header, r)], `otra actividad ${r.fecha} ${r.rutina}`); cerrarSheet(); toast(`${r.rutina} guardado ✓`); render(); }
-    catch (e) { toast(e.message); }
-  });
+  await appendLines('entrenos', [toLine(header, fila)], `strava ${s.fecha}: ${tipo} ${km} km`);
+  await modify('fuerza', t => { const r = parseCsv(t).rows.find(x => x.strava_id === s.strava_id); return r ? t.split('\n').filter(l => l !== r._raw).join('\n') : t; }, `actividad ${s.fecha} pasa a running`);
+  const cambios = RG.moverRunning(planRows(), s.fecha, tipo, csv('entrenos').rows.map(e => e.fecha).filter(f => f !== s.fecha));
+  if (cambios.length) {
+    await modify('plan', t => RG.cambiarFilas(t, cambios), `plan: ${tipo} movido al ${s.fecha}`);
+    return `${tipo} guardado ✓ · ${cambios[0].detalle}`;
+  }
+  return `${tipo} guardado ✓`;
 }
 // Mis rutinas a pantalla completa (inmersión): cada rutina con sus ejercicios en fichas.
 function verRutinas(ev) {
@@ -1254,9 +1318,7 @@ function formFuerza() {
       <label>Duración (min)<input id="z-min" type="number" inputmode="numeric" placeholder="35"></label></div>
     <label>Esfuerzo (RPE 1–10)<input id="z-rpe" type="number" inputmode="numeric" min="1" max="10"></label>
     <label>Notas / molestias<input id="z-notas" placeholder="p. ej. rodillas bien, plancha 3×45 s"></label>
-    <button class="btn primary" id="z-save">Guardar sesión</button>
-    <button class="btn ghost" id="z-otra">${ICO.balon} He hecho otra actividad (fútbol, pádel…)</button></div>`;
-  $('#z-otra').addEventListener('click', formOtra);
+    <button class="btn primary" id="z-save">Guardar sesión</button></div>`;
   $('#z-save').addEventListener('click', async () => {
     const min = Math.round(num($('#z-min').value)), rpe = Math.round(num($('#z-rpe').value));
     if (!min) return toast('Indica la duración');
@@ -2135,13 +2197,13 @@ function renderAjustes() {
     </div>
     <button class="btn primary" id="c-save">Guardar y conectar</button>
     ${(() => { const c = RG.conConfig(cargaCfg()), n = ajustesLog().length; return `<div class="card stack">
-      <h3>Carga externa (fútbol y otros deportes)</h3>
+      <h3>Exceso de carga (fútbol y otros deportes)</h3>
       <p class="muted">Cada sincronización de Strava revisa las últimas ${c.ventana_horas} h. Si hay deporte no planificado de alto impacto, APEX reajusta la semana solo.</p>
       <ul class="umbrales">
         <li>Esfuerzo relativo ≥ <b>${c.esfuerzo_relativo_actividad}</b> en una actividad o ≥ <b>${c.esfuerzo_relativo_dia}</b> en el día</li>
         <li>≥ <b>${c.duracion_con_fc_media_min}'</b> con FC media ≥ <b>${c.fc_media_lpm}</b></li>
         <li>FC máx. ≥ <b>${c.fc_max_lpm}</b> y ≥ <b>${c.duracion_con_fc_max_min}'</b></li>
-        <li>"Muy alta" si supera <b>×${String(c.ratio_muy_alta).replace('.', ',')}</b> el esfuerzo de tu última tirada</li>
+        <li>Exceso de carga si supera <b>×${String(c.ratio_muy_alta).replace('.', ',')}</b> el esfuerzo de tu última tirada</li>
       </ul>
       <p class="muted">Umbrales en running/carga-externa.json (pídeselos cambiar a APEX).</p>
       <button class="btn ghost" id="c-ajustes">${n ? `Ver ajustes aplicados (${n})` : 'Sin ajustes todavía'}</button>
@@ -2400,7 +2462,7 @@ function contextoDia(f, excluir) {
   const act = csv('actividad').rows.slice(-14).map(r => num(r.kcal_activas)).filter(Boolean);
   const media = act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : 0;
   const run = filasDe('entrenos', f).map(e => `${e.distancia_km} km`).join(' + ');
-  const fz = filasDe('fuerza', f).map(s => `${s.rutina} ${s.duracion_min} min`).join(' + ');
+  const fz = filasDe('fuerza', f).filter(r => r.fuente !== 'strava-descartada' && !pendienteFz(r)).map(s => `${s.rutina} ${s.duracion_min} min`).join(' + ');
   return `Contexto de mi día (${fechaLarga(f)}): sin contar esta comida llevo ${ya ? `${ya} (total ${Math.round(n.t.kcal)} kcal)` : '0 kcal'}.
 Gasto: TMB ${n.tmb} kcal + kcal activas del reloj ${n.act ? `= ${Math.round(n.gasto)} kcal hoy` : `(aún sin cerrar el día; mi media es ${media || '≈600'} kcal activas)`}.
 ${run ? `Hoy he corrido ${run}.` : 'Hoy no he corrido.'}${fz ? ` Hoy he hecho: ${fz}.` : ''} Objetivo: ${p.objetivo || 'perder grasa'}${n.protRef ? `; proteína de referencia ${n.protRef} g/día` : ''}.`;
@@ -3057,6 +3119,7 @@ function celebrarPendientes(hoy) {
   const ocupado = celebrando || revisando || $('#splash') || !$('#inmersion').hidden || !$('#sheet').hidden || ($('#hist') && !$('#hist').hidden);
   if (ocupado) return;
   if (revisarMultiples(hoy)) return;   // primero, días con varias actividades (repetidas → encuesta; distintas → se unifican)
+  if (revisarClasificar()) return;     // después, actividades de Strava sin identificar (fútbol, gimnasio…)
   if (seccion === 'nutri' && nutriDia(hoy).gasto != null && !celebrados.has(refNutri(hoy))) return celebrarNutri(hoy);
   const e = csv('entrenos').rows.filter(x => x.fecha >= addDays(hoy, -1) && x.fecha <= hoy).sort((a, b) => a.fecha.localeCompare(b.fecha)).at(-1);
   if (e && !celebrados.has(refRun(e))) {
@@ -3064,7 +3127,7 @@ function celebrarPendientes(hoy) {
     if (runTab !== 'resumen') { irRunTab('resumen'); return; }
     return celebrarRun(e);
   }
-  if (seccion === 'fuerza') { const s = csv('fuerza').rows.filter(x => x.fecha === hoy).at(-1); if (s && !celebrados.has(refFz(s))) return celebrarFuerza(s); }
+  if (seccion === 'fuerza') { const s = fzRows().filter(x => x.fecha === hoy && !pendienteFz(x)).at(-1); if (s && !celebrados.has(refFz(s))) return celebrarFuerza(s); }
 }
 
 const grito = t => `<div class="vic-centro"><b class="vic-grito">${t}</b></div>`;

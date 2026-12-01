@@ -105,10 +105,13 @@
     duracion_con_fc_max_min: 30, fc_max_lpm: 170,
     ratio_muy_alta: 2.5, dias_busqueda_tirada: 7,
     horas_sin_running: 24, horas_fuerza_sin_piernas: 48,
-    test_rodillas: { completa_hasta: 2, reducir_hasta: 4, reduccion: 0.25 },
+    test_carga: { completa_hasta: 2, reducir_hasta: 4, reduccion: 0.25 },
     z2_por_defecto: '40:00 · alerta FC 148–150',
   };
-  const conConfig = c => ({ ...CONFIG, ...(c || {}), test_rodillas: { ...CONFIG.test_rodillas, ...(c?.test_rodillas || {}) } });
+  const conConfig = c => ({ ...CONFIG, ...(c || {}), test_carga: { ...CONFIG.test_carga, ...(c?.test_carga || {}) } });
+  // Nombre visible del nivel: "muy alta" se muestra como exceso de carga.
+  const nombreNivel = n => n === 'muy alta' ? 'Exceso de carga' : 'Carga alta';
+  const TEST = 'test de carga antes de salir';
   const MARCA = 'ajuste carga externa';
 
   // actividades: [{ id, inicio:'AAAA-MM-DDTHH:MM', tipo (sport_type), nombre, min, km, fc_media, fc_max, re (relative effort) }]
@@ -180,14 +183,14 @@
     for (const p of plan.filter(p => /fuerza/.test(norm(p.sesion)) && p.fecha > dFin && p.fecha <= lim48 && libre(p))) {
       cambiar(p, 'fuerza en 48 h → sin piernas', p.sesion.replace(/\s*\(sin piernas\)/, '') + ' (sin piernas)', `${sinPiernas(p.detalle)} · ${MARCA}`);
     }
-    // 3) y 4) Semana del ajuste: series → el rodaje Z2 cancelado; tirada → condicionada al test de rodillas.
+    // 3) y 4) Semana del ajuste: series → el rodaje Z2 cancelado; tirada → condicionada al test de carga.
     const lun = lunes(cancelados[0]?.fecha || addDays(dFin, 1)), dom = addDays(lun, 6);
     const z2 = cancelados.find(esRodaje) || plan.find(p => esRodaje(p) && p.fecha >= lun && p.fecha <= dom);
     const z2det = z2 ? z2.detalle.split(/\s+·\s+/).filter(x => !/ajuste carga externa/i.test(x)).join(' · ') : c.z2_por_defecto;
     for (const p of plan.filter(p => p.fecha > dFin && p.fecha >= lun && p.fecha <= dom && libre(p))) {
       if (cambios.some(x => x.fecha === p.fecha)) continue;
       if (esSeries(p)) cambiar(p, 'series → rodaje Z2', z2 ? z2.sesion.replace(/\s*✔/, '') : 'rodaje Z2', `${z2det} · ${MARCA} (era ${p.sesion}: ${p.detalle.split(/\s+\+\s+/)[1] || p.detalle})`);
-      else if (esTirada(p)) cambiar(p, 'tirada → condicionada al test de rodillas', p.sesion, `${p.detalle} · test de rodillas antes de salir · ${MARCA}`);
+      else if (esTirada(p)) cambiar(p, 'tirada → condicionada al test de carga', p.sesion, `${p.detalle} · ${TEST} · ${MARCA}`);
     }
     return cambios.sort((a, b) => a.fecha.localeCompare(b.fecha));
   }
@@ -200,12 +203,60 @@
     }).join('\n');
   }
 
-  // Test de rodillas: dolor 0–10 (el peor de bajar escalones y sentadilla a una pierna) → qué hacer con la tirada.
-  function testRodillas(dolor, km, config) {
-    const t = conConfig(config).test_rodillas;
-    if (dolor <= t.completa_hasta) return { accion: 'completa', km, texto: `distancia completa: ${coma(km)} km` };
-    if (dolor <= t.reducir_hasta) { const k = Math.round(km * (1 - t.reduccion) * 10) / 10; return { accion: 'reducir', km: k, texto: `reducir un ${Math.round(t.reduccion * 100)} %: ${coma(k)} km` }; }
-    return { accion: 'no correr', km: 0, texto: 'no correr hoy · si el dolor sigue, consulta a un profesional' };
+  // Test de carga antes de la tirada: tres preguntas 0–10 (piernas cargadas, bajar escalones, sentadilla a una pierna).
+  // Manda la peor nota → qué hacer con la tirada.
+  function testCarga(nota, km, config) {
+    const t = conConfig(config).test_carga;
+    if (nota <= t.completa_hasta) return { accion: 'completa', km, texto: `distancia completa: ${coma(km)} km` };
+    if (nota <= t.reducir_hasta) { const k = Math.round(km * (1 - t.reduccion) * 10) / 10; return { accion: 'reducir', km: k, texto: `reducir un ${Math.round(t.reduccion * 100)} %: ${coma(k)} km` }; }
+    return { accion: 'no correr', km: 0, texto: 'no correr hoy · si hay dolor que no se va, consulta a un profesional' };
+  }
+
+  // Detalle de una sesión para mostrar: sin las marcas internas del ajuste ni cómo era antes.
+  const limpiarDetalle = d => String(d || '').split(/\s+·\s+/).filter(p => !/ajuste carga externa/i.test(p)).join(' · ');
+
+  // Otra actividad clasificada como deporte: sustituye a la fuerza de ese día, si no la del anterior y si no la del siguiente.
+  // ocupadas: fechas cuya fuerza ya está hecha o sustituida. Devuelve la fila del plan o null (= actividad extra).
+  function fuerzaASustituir(plan, fecha, ocupadas = []) {
+    for (const f of [fecha, addDays(fecha, -1), addDays(fecha, 1)]) {
+      const p = plan.find(x => x.fecha === f && /fuerza/.test(norm(x.sesion)));
+      if (p && !ocupadas.includes(f)) return p;
+    }
+    return null;
+  }
+
+  // Otra actividad clasificada como running: busca en la semana la sesión de ese tipo sin hacer (la más cercana)
+  // y la mueve a la fecha real (adelantada o pospuesta). Devuelve los cambios de filas del plan.
+  function moverRunning(plan, fecha, tipo, hechos = []) {
+    const RE = { tirada: /tirada/, series: /series|interval|fartlek|tempo|cuestas/, rodaje: /rodaje|z2/ }[tipo] || /rodaje|z2/;
+    const lun = lunes(fecha), dom = addDays(lun, 6), hoyP = plan.find(x => x.fecha === fecha);
+    if (hoyP && RE.test(norm(hoyP.sesion))) return [];   // ya tocaba ese día: nada que mover
+    const dist = f => Math.abs(ts(f + 'T00:00') - ts(fecha + 'T00:00'));
+    const orig = plan.filter(x => x.fecha >= lun && x.fecha <= dom && x.fecha !== fecha && !hechos.includes(x.fecha) && RE.test(norm(x.sesion)))
+      .sort((a, b) => dist(a.fecha) - dist(b.fecha))[0];
+    if (!orig) return [];
+    const cuando = orig.fecha > fecha ? 'adelantada' : 'pospuesta';
+    const DL = { lun: 'lunes', mar: 'martes', 'mié': 'miércoles', jue: 'jueves', vie: 'viernes', 'sáb': 'sábado', dom: 'domingo' };
+    const cambios = [{ fecha: orig.fecha, dia: orig.dia, sesion: 'descanso', detalle: `${orig.sesion} ${cuando} al ${DL[hoyP?.dia] || fecha}` }];
+    // Si ese día no había nada, la sesión ocupa su sitio; si había fuerza, se deja (se puede hacer igual).
+    if (!hoyP || /^descanso/.test(norm(hoyP.sesion))) {
+      const d = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][new Date(fecha + 'T00:00:00Z').getUTCDay()];
+      cambios.push({ fecha, dia: d, sesion: `${orig.sesion.replace(/\s*✔/, '')} ✔`, detalle: `${orig.detalle} · ${cuando} del ${DL[orig.dia] || orig.fecha}`, nueva: !hoyP });
+    }
+    return cambios;
+  }
+  // Aplica cambios de filas sueltas { fecha, dia, sesion, detalle, nueva } al texto de plan.md (las nuevas se insertan en orden).
+  function cambiarFilas(texto, filas) {
+    let ls = texto.split('\n');
+    for (const k of filas) {
+      const linea = `| ${k.fecha} | ${k.dia} | ${k.sesion} | ${k.detalle} |`;
+      const i = ls.findIndex(l => l.startsWith(`| ${k.fecha} |`));
+      if (i >= 0) { ls[i] = linea; continue; }
+      const sig = ls.findIndex(l => /^\|\s*\d{4}-\d{2}-\d{2}/.test(l) && l.slice(2, 12) > k.fecha);
+      const ult = ls.map(l => /^\|\s*\d{4}-\d{2}-\d{2}/.test(l)).lastIndexOf(true);
+      ls.splice(sig >= 0 ? sig : ult + 1, 0, linea);
+    }
+    return ls.join('\n');
   }
 
   // Una línea por día cambiado, en lenguaje claro.
@@ -214,7 +265,7 @@
     if (/descanso/.test(k.regla)) return `descanso o 20–30' caminando + 10' de movilidad (era ${k.antes.sesion} ${corto(k.antes.detalle)})`;
     if (/sin piernas/.test(k.regla)) return `${k.antes.sesion} sin piernas (puentes de glúteo suaves)`;
     if (/series/.test(k.regla)) return `${corto(k.despues.detalle)} en Z2 en lugar de ${k.antes.sesion} (${(k.antes.detalle.split(/\s+\+\s+/)[1] || '').split(' a ')[0]})`;
-    if (/tirada/.test(k.regla)) return `${corto(k.antes.detalle)} condicionada al test de rodillas`;
+    if (/tirada/.test(k.regla)) return `${corto(k.antes.detalle)} condicionada al test de carga`;
     return k.despues.sesion;
   }
 
@@ -223,18 +274,19 @@
     const DL = { lun: 'Lunes', mar: 'Martes', 'mié': 'Miércoles', jue: 'Jueves', vie: 'Viernes', 'sáb': 'Sábado', dom: 'Domingo' };
     const acts = aj.actividades.map(a => `${a.nombre || a.tipo} ${a.inicio.slice(8, 10)}/${a.inicio.slice(5, 7)} ${a.inicio.slice(11)} · ${Math.round(a.min)}' · FC ${a.fc_media || '?'}/${a.fc_max || '?'} · esfuerzo ${a.re ?? '?'}`);
     return [
-      `⚠ Carga externa ${aj.nivel.toUpperCase()} detectada`,
+      `⚠ ${nombreNivel(aj.nivel)} por actividad externa`,
       ...acts.map(x => '- ' + x),
       aj.ratio != null ? `Ratio: ${aj.re_total} / ${aj.tirada.re} (tirada del ${aj.tirada.fecha.slice(8)}/${aj.tirada.fecha.slice(5, 7)}) ≈ ${coma(aj.ratio.toFixed(1))}` : 'Ratio: n/d (sin esfuerzo relativo de la tirada)',
       'Semana reajustada:',
       ...aj.cambios.map(k => `- ${DL[k.dia] || k.dia} ${k.fecha.slice(8)}/${k.fecha.slice(5, 7)}: ${resumenCambio(k)}`),
-      'Antes de la tirada: test de rodillas (dolor 0–10 al bajar escalones y en sentadilla a una pierna) → 0–2 completa · 3–4 −25 % · ≥5 no correr.',
+      'Antes de la tirada: test de carga (0–10: piernas cargadas · bajar escalones · sentadilla a una pierna; manda el peor) → 0–2 completa · 3–4 −25 % · ≥5 no correr.',
       'El volumen perdido no se recupera.',
     ].join('\n');
   }
 
   g.APEXReglas = {
     norm, actividadDe, esRutina, valorarSesion, rpePorFc, GRUPO,
-    CONFIG, conConfig, MARCA, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testRodillas, mensajeAjuste, resumenCambio,
+    CONFIG, conConfig, MARCA, TEST, nombreNivel, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testCarga, mensajeAjuste, resumenCambio,
+    limpiarDetalle, fuerzaASustituir, moverRunning, cambiarFilas,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
