@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.25.4';
+const VERSION = '2.26.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -14,9 +14,10 @@ const FILES = {
   entrenos: 'running/entrenos.csv', peso: 'peso.csv', analisis: 'running/analisis.md',
   stravaEstado: 'running/strava-estado.json', stravaReg: 'running/strava.csv', intervalos: 'running/intervalos.json',
   fuerza: 'fuerza/sesiones.csv', rutinas: 'fuerza/rutinas.md', valoraciones: 'nutricion/valoraciones.csv',
-  recuperacion: 'running/recuperacion.csv',
+  recuperacion: 'running/recuperacion.csv', cargaCfg: 'running/carga-externa.json', ajustes: 'running/ajustes-carga.json',
 };
-const OPCIONALES = new Set(['analisis', 'stravaEstado', 'stravaReg', 'intervalos', 'fuerza', 'rutinas', 'valoraciones', 'recuperacion']);   // pueden no existir todavía
+const OPCIONALES = new Set(['analisis', 'stravaEstado', 'stravaReg', 'intervalos', 'fuerza', 'rutinas', 'valoraciones', 'recuperacion', 'cargaCfg', 'ajustes']);   // pueden no existir todavía
+const RG = window.APEXReglas;   // reglas compartidas (app/reglas.js): actividades sustitutas y carga externa
 const CLAUDE_URL = 'https://claude.ai/code';
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
 const COMIDAS = ['desayuno', 'almuerzo', 'comida', 'merienda', 'cena', 'snack'];
@@ -43,6 +44,8 @@ const ICO = {
   mejora: L('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-2.5z"/>'),
   reloj: L('<rect x="7" y="6.5" width="10" height="11" rx="3"/><path d="M9 6.5l1-3.5h4l1 3.5M9 17.5l1 3.5h4l1-3.5M12 10v2.2l1.3 1"/>'),
   trofeo: L('<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/>'),
+  balon: L('<circle cx="12" cy="12" r="9"/><path d="M12 7.5l3.6 2.6-1.4 4.2H9.8l-1.4-4.2zM12 3v4.5M15.6 10.1l4.6-1.5M14.2 14.3l2.8 3.9M9.8 14.3 7 18.2M8.4 10.1 3.8 8.6"/>'),
+  rodilla: L('<path d="M9 3v7a3 3 0 0 0 3 3h0a3 3 0 0 1 3 3v5M15 3v4"/><circle cx="12" cy="13" r="1.6"/>'),
   play: '<svg viewBox="0 0 24 24" class="li fill"><path d="M8 5.5v13l10.5-6.5z"/></svg>',
   pausa: '<svg viewBox="0 0 24 24" class="li fill"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
   saltar: '<svg viewBox="0 0 24 24" class="li fill"><path d="M5 5.5v13l9-6.5zM16 5.5h3v13h-3z"/></svg>',
@@ -822,7 +825,7 @@ function renderRun(hoy, dir) {
   // Con el logro del día hecho, la noria se esconde tras un botón negro.
   const ocultarRueda = hoyE && ruedaN && !verProx;
   const sig = pend[0], dSig = sig && new Date(sig.fecha + 'T12:00:00Z');
-  body.innerHTML = `${chip}${recuperacionHTML()}
+  body.innerHTML = `${ajusteHTML(hoy)}${testRodHTML(hoy)}${chip}${recuperacionHTML()}
     ${ocultarRueda ? `<button class="btn-negro" id="btn-prox">
         <span class="bn-sym">${SIMBOLO[tipoSesion(`${sig.sesion} ${sig.detalle}`)]}</span>
         <span class="grow"><b>Próximas sesiones</b><small>${sig.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[dSig.getUTCDay()]} · ${esc(sig.sesion)}</small></span>
@@ -846,6 +849,7 @@ function renderRun(hoy, dir) {
     if (i !== ruedaIdx) { ruedaIdx = i; colocarRueda(); } else c.classList.toggle('flipped');
   }));
   $('#btn-prox')?.addEventListener('click', ev => abrirProximas(pend.map(tarjeta).join(''), pend.length, ev));
+  bindAjuste(hoy);
   arrancarRecuperacion();
   if (hoyE) {
     $('#logro')?.addEventListener('click', ev => {
@@ -863,6 +867,104 @@ function renderRun(hoy, dir) {
     fallidos.delete(refDe(ultima)); renderRun(hoy); analizarAuto(ultima);
   });
   if (ultima && !aUlt && !fallo && cfg.gemini) analizarAuto(ultima);
+}
+
+// ---------- Ajuste por carga externa (lo aplica el sync de Strava; aquí se ve y se hace el test de rodillas) ----------
+const leerJSON = (t, def) => { try { return t ? JSON.parse(t) : def; } catch { return def; } };
+const ajustesLog = () => memoizar('ajustes', D.ajustes?.text || '', t => leerJSON(t, []));
+const cargaCfg = () => memoizar('cargaCfg', D.cargaCfg?.text || '', t => leerJSON(t, {}));
+// Ajuste vigente: el último que aún afecta a hoy o a días siguientes.
+const ajusteVigente = hoy => { const a = ajustesLog().at(-1); return a && a.cambios.some(c => c.fecha >= hoy) ? a : null; };
+const testPendiente = hoy => planRows().find(x => x.fecha >= hoy && /test de rodillas antes de salir/i.test(x.detalle));
+const kmDe = det => num((det.match(/(\d+(?:[.,]\d+)?)\s*km/) || [])[1]);
+const ddmm = f => `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}`;
+const ratioTxt = a => a.ratio != null ? `×${String(a.ratio.toFixed(1)).replace('.', ',')} tu última tirada` : 'ratio n/d';
+
+function ajusteHTML(hoy) {
+  const a = ajusteVigente(hoy);
+  if (!a) return '';
+  const min = a.actividades.reduce((s, x) => s + num(x.min), 0), nombres = [...new Set(a.actividades.map(x => x.nombre || x.tipo))].join(' + ');
+  return `<button class="analysis-chip mid aj-chip ${a.nivel === 'muy alta' ? 'muy' : ''}" id="chip-aj">${ICO.aviso}
+    <span class="grow"><b>Plan reajustado · carga ${esc(a.nivel)}</b><small>${esc(nombres)} · ${min}' · ${ratioTxt(a)} · ${a.cambios.length} días cambiados</small></span><span class="bn-arrow">›</span></button>`;
+}
+function testRodHTML(hoy) {
+  const p = testPendiente(hoy);
+  if (!p) return '';
+  const d = new Date(p.fecha + 'T12:00:00Z');
+  return `<button class="btn-negro test-rod" id="btn-test"><span class="bn-sym">${ICO.rodilla}</span>
+    <span class="grow"><b>Test de rodillas</b><small>Antes de la tirada del ${p.fecha === hoy ? 'hoy' : DIAS_LARGOS[d.getUTCDay()]} · ${kmTxt(kmDe(p.detalle))} km en juego</small></span><span class="bn-arrow">›</span></button>`;
+}
+function bindAjuste(hoy) {
+  $('#chip-aj')?.addEventListener('click', ev => verAjuste(ev, ajusteVigente(hoy)));
+  $('#btn-test')?.addEventListener('click', () => { abrirSheet(); formTestRodillas(testPendiente(hoy)); });
+}
+// Capa a pantalla completa: qué se detectó, ratio, semana reajustada día a día, test de rodillas e historial.
+function verAjuste(ev, a) {
+  if (!a) a = ajustesLog().at(-1);
+  if (!a) return toast('Aún no hay ajustes por carga externa');
+  const { fecha: hoy } = ahora(), p = testPendiente(hoy), log = ajustesLog();
+  const cerrar = abrirCapa(ev, 'im-aj', `
+    <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
+    <div class="im-content">
+      <div class="im-hero"><span class="sym big">${ICO.aviso}</span><b class="im-km" style="font-size:36px">Carga ${esc(a.nivel)}</b>
+        <span class="im-sub">${esc(ratioTxt(a))}${a.tirada ? ` (${a.re_total} / ${a.tirada.re})` : ''}</span></div>
+      <section class="im-sec"><h4>${ic('corazon')} Qué detecté (Strava)</h4>
+        ${a.actividades.map(x => `<div class="im-item"><span class="im-day">${DIAS[dow(x.inicio.slice(0, 10))]} ${ddmm(x.inicio)} ${x.inicio.slice(11)}</span>
+          <span><b>${esc(x.nombre || x.tipo)}</b> · ${x.min}'<br><small>FC ${x.fc_media ?? '?'} / máx ${x.fc_max ?? '?'} · esfuerzo relativo ${x.re ?? '?'}${x.motivos ? ` · ${esc(x.motivos.join(' · '))}` : ''}</small></span></div>`).join('')}
+      </section>
+      <section class="im-sec plan"><h4>${ic('calendario')} Semana reajustada</h4>
+        ${a.cambios.map(k => `<div class="im-item"><span class="im-day">${DIAS[dow(k.fecha)]} ${ddmm(k.fecha)}</span>
+          <span><b>${esc(RG.resumenCambio(k))}</b><br><small>Antes: ${esc(k.antes.sesion)} · ${esc(k.antes.detalle)}</small></span></div>`).join('')}
+        <p class="im-mot">El volumen perdido no se recupera ni se suma a otros días.</p>
+      </section>
+      <section class="im-sec falta"><h4>${ICO.rodilla} Test de rodillas antes de la tirada</h4>
+        <p class="im-mot">Dolor 0–10 al <b>bajar escalones</b> y en <b>sentadilla a una pierna</b>: 0–2 distancia completa · 3–4 −25 % · ≥5 no correr.</p>
+        ${a.test_rodillas ? `<p class="im-mot">Hecho el ${ddmm(a.test_rodillas.fecha)}: dolor ${a.test_rodillas.dolor}/10 → <b>${esc(a.test_rodillas.texto)}</b></p>` : ''}
+        ${p ? '<button class="btn primary" id="aj-test">Hacer el test ahora</button>' : ''}
+      </section>
+      ${log.length > 1 ? `<section class="im-sec"><h4>${ic('nota')} Historial de ajustes</h4>
+        ${log.slice(0, -1).reverse().map(x => `<div class="im-item"><span class="im-day">${ddmm(x.fecha)}</span><span><b>Carga ${esc(x.nivel)}</b> · ${esc(x.actividades.map(y => y.nombre || y.tipo).join(' + '))}<br><small>${esc(x.reglas.join(' · '))}</small></span></div>`).join('')}
+      </section>` : ''}
+    </div>`);
+  $('#aj-test')?.addEventListener('click', () => { cerrar(); abrirSheet(); formTestRodillas(p); });
+}
+// Test de rodillas: el peor dolor de las dos pruebas decide la tirada y se guarda en el plan y en el log.
+function formTestRodillas(p) {
+  if (!p) return toast('No hay tirada pendiente de test');
+  const km = kmDe(p.detalle);
+  $('#sheet-title').textContent = 'Test de rodillas';
+  $('#sheet-body').innerHTML = `<div class="stack">
+    <p class="muted">Antes de la ${esc(p.sesion)} del ${DIAS_LARGOS[dow(p.fecha)]} (${kmTxt(km)} km). Puntúa el dolor de 0 (nada) a 10 (máximo).</p>
+    <label>Bajando escalones · <b id="t-v1">0</b>/10<input id="t-1" type="range" min="0" max="10" step="1" value="0"></label>
+    <label>Sentadilla a una pierna · <b id="t-v2">0</b>/10<input id="t-2" type="range" min="0" max="10" step="1" value="0"></label>
+    <div class="card test-res" id="t-res"></div>
+    <button class="btn primary" id="t-save">Aplicar a la tirada</button></div>`;
+  const calc = () => {
+    const d1 = +$('#t-1').value, d2 = +$('#t-2').value, dolor = Math.max(d1, d2);
+    $('#t-v1').textContent = d1; $('#t-v2').textContent = d2;
+    const r = RG.testRodillas(dolor, km, cargaCfg());
+    $('#t-res').className = `card test-res ${r.accion === 'completa' ? 'ok' : r.accion === 'reducir' ? 'mid' : 'bad'}`;
+    $('#t-res').innerHTML = `<b>Dolor ${dolor}/10 → ${esc(r.texto)}</b>`;
+    return { d1, d2, dolor, r };
+  };
+  $$('#t-1, #t-2').forEach(i => i.addEventListener('input', calc));
+  calc();
+  $('#t-save').addEventListener('click', async () => {
+    const { d1, d2, dolor, r } = calc(), { fecha } = ahora();
+    const marca = /test de rodillas antes de salir/i;
+    const nueva = r.accion === 'no correr'
+      ? { ...p, sesion: 'descanso', detalle: `test de rodillas ${dolor}/10: no correr · si el dolor sigue, consulta a un profesional · ${RG.MARCA} (era ${p.sesion} ${kmTxt(km)} km)` }
+      : { ...p, detalle: p.detalle.replace(/(\d+(?:[.,]\d+)?)\s*km/, `${String(r.km.toFixed(1)).replace('.', ',')} km`).replace(marca, `test de rodillas ${dolor}/10 → ${r.accion === 'completa' ? 'completa' : '−25 %'}`) };
+    try {
+      await modify('plan', t => t.split('\n').map(l => l.startsWith(`| ${p.fecha} |`) ? `| ${nueva.fecha} | ${nueva.dia} | ${nueva.sesion} | ${nueva.detalle} |` : l).join('\n'), `test de rodillas ${dolor}/10 (${r.accion})`);
+      await modify('ajustes', t => {
+        const log = leerJSON(t, []), a = [...log].reverse().find(x => x.cambios.some(c => c.fecha === p.fecha));
+        if (a) a.test_rodillas = { fecha, escalones: d1, sentadilla: d2, dolor, accion: r.accion, km: r.km, texto: r.texto };
+        return JSON.stringify(log, null, 1);
+      }, 'log del test de rodillas');
+      cerrarSheet(); toast(`Tirada: ${r.texto}`); render();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 // ---------- Tiempo de recuperación (Mi Fitness o estimado por APEX) ----------
@@ -966,20 +1068,30 @@ const pendRun = hoy => {
 
 // ---------- Semana unificada (running + fuerza) ----------
 const esFuerza = x => /fuerza/.test(norm(x.sesion));
+// Sesión de fuerza u otra actividad (fútbol, pádel…) valorada frente al plan de ese día.
+const planDia = f => planRows().find(x => x.fecha === f && esFuerza(x)) || planRows().find(x => x.fecha === f);
+const valorarFz = s => RG.valorarSesion({ fila: s, planHoy: planDia(s.fecha), planManana: planDia(addDays(s.fecha, 1)), molestias: perfil().molestias });
+const cuentaFz = s => valorarFz(s).estado !== 'parcial';   // prevista, cambio que cumple o actividad extra
+const fzOk = () => memoizar('fzOk', (D.fuerza?.text || '') + (D.plan?.text || ''), () => new Set(csv('fuerza').rows.filter(cuentaFz).map(s => s.fecha)));
+const ESTADO_FZ = { prevista: ['ok', 'Rutina prevista'], cumple: ['ok', 'Cumple el día'], parcial: ['mid', 'Parcial: no llega'], extra: ['ok', 'Actividad extra'] };
 const MINI = {
   run: '<svg viewBox="0 0 24 24" class="mini-ico"><circle cx="15" cy="4" r="2" class="f"/><path d="M13.5 7.5l-3 6 3.5 2.5-1.5 5M10.5 13.5l-4 2-2.5-1M7.5 10l3.5-2.5 3.5 1.5 2 3"/></svg>',
   fuerza: '<svg viewBox="0 0 24 24" class="mini-ico"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
 };
 function semanaHTML(hoy) {
   const plan = planRows(), lun = lunes(hoy);
-  const runH = new Set(csv('entrenos').rows.map(e => e.fecha)), fzH = new Set(csv('fuerza').rows.map(s => s.fecha));
+  const runH = new Set(csv('entrenos').rows.map(e => e.fecha)), fzH = new Set(csv('fuerza').rows.map(s => s.fecha)), fzC = fzOk();
   return `<div class="semana">${[...'LMXJVSD'].map((l, i) => {
     const f = addDays(lun, i), rows = plan.filter(x => x.fecha === f);
     const run = rows.some(esSesion) || runH.has(f), fz = rows.some(esFuerza) || fzH.has(f);
-    const hecho = (run && runH.has(f)) || (fz && fzH.has(f));
+    // Fuerza cambiada por otra actividad: ✓ si es suficiente ejercicio, ◐ si se queda corta.
+    // Cumplido = lo que tocaba está hecho (la carrera, si había; la fuerza o su cambio suficiente, si había).
+    const fzPlan = rows.some(esFuerza);
+    const hecho = (run || fz) && (!run || runH.has(f)) && (!fzPlan || fzC.has(f)) && (run ? runH.has(f) : fzH.has(f));
+    const parcial = !hecho && fzH.has(f) && !(run && !runH.has(f) && !fzPlan);
     const k = run ? 'run' : fz ? 'fuerza' : '';
     return `<button class="sd ${f === hoy ? 'hoy' : ''} ${f < hoy ? 'pasado' : ''} ${k}" data-sd="${f}" data-k="${k}">
-      <span>${l}</span><i>${run ? MINI.run : ''}${fz ? MINI.fuerza : ''}${!run && !fz ? '·' : ''}</i><em>${hecho ? '✓' : ''}</em></button>`;
+      <span>${l}</span><i>${run ? MINI.run : ''}${fz ? MINI.fuerza : ''}${!run && !fz ? '·' : ''}</i><em class="${parcial ? 'parcial' : ''}">${hecho ? '✓' : parcial ? '◐' : ''}</em></button>`;
   }).join('')}</div>`;
 }
 function bindSemana(hoy) {
@@ -1002,21 +1114,25 @@ function rutinas() {
 }
 function renderFuerza(hoy) {
   const plan = planRows(), fz = csv('fuerza').rows;
-  const hechas = new Set(fz.map(s => s.fecha)), hoyS = fz.filter(s => s.fecha === hoy).at(-1);
+  const hechas = fzOk();   // días con la fuerza cumplida (rutina, o cambio por otra actividad suficiente)
+  const dVer = fuerzaSel || hoy, verS = fz.filter(s => s.fecha === dVer).at(-1), vVer = verS && valorarFz(verS);
   const prox = plan.filter(x => esFuerza(x) && (x.fecha > hoy || (x.fecha === hoy && !hechas.has(hoy))));
   const sel = (fuerzaSel && plan.find(x => x.fecha === fuerzaSel && esFuerza(x))) || prox[0];
   // Si la sesión es por tiempo (core), el contador se abre ya programado con ella.
   const porTiempo = sel && /\brondas?\b/.test(norm(sel.detalle));   // core: "2 rondas × 20 s" (las de reps no llevan rondas)
+  const cambio = vVer && vVer.estado !== 'prevista';
   $('#v-fuerza').innerHTML = `
     ${semanaHTML(hoy)}
-    ${hoyS ? `<div class="logro fz-logro"><span class="logro-tag">${ICO.pesa}Fuerza completada</span>
+    ${verS ? `<div class="logro fz-logro ${cambio ? 'fz-otra' : ''}"><span class="logro-tag">${ICO.pesa}${cambio ? (vVer.estado === 'extra' ? 'Actividad extra' : 'Fuerza cambiada') : 'Fuerza completada'}${dVer !== hoy ? ` · ${diaMes(dVer)}` : ''}</span>
         <span class="sym big">${MINI.fuerza}</span>
-        <b class="logro-km cap" style="font-size:34px">${esc(hoyS.rutina)}</b>
-        <span class="logro-val">${esc(hoyS.duracion_min)}' · RPE ${esc(hoyS.rpe || '—')}</span></div>` : ''}
+        <b class="logro-km cap" style="font-size:34px">${esc(verS.rutina)}</b>
+        <span class="logro-val">${esc(verS.duracion_min)}' · RPE ${esc(verS.rpe || '—')}${verS.fc_media ? ` · ${esc(verS.fc_media)} ppm` : ''}${verS.fuente === 'strava' ? ' · Strava' : ''}</span></div>
+      ${cambio ? cambioHTML(verS, vVer) : ''}` : ''}
     ${sel ? `<p class="sec-title">${sel.fecha === hoy ? 'Hoy' : 'Próxima sesión de fuerza'}</p>
       <div class="rueda fz-una" id="rueda">${tarjetaHTML({ ...sel, sesion: sel.sesion.replace(/^descanso \+ /, '') }, 0, hoy)}</div>`
       : '<div class="empty card">Sin sesiones de fuerza en el plan.</div>'}
     <button class="btn-negro tb-acceso" id="btn-tabata"><span class="bn-sym">${ICO.play}</span><span class="grow"><b>Comienza tu entrenamiento</b></span><span class="bn-arrow">›</span></button>
+    <button class="btn-negro" id="btn-otra"><span class="bn-sym">${ICO.balon}</span><span class="grow"><b>Otra actividad</b><small>¿Fútbol, pádel…? Cámbiala por la fuerza de hoy</small></span><span class="bn-arrow">›</span></button>
     <div class="fz-botones">
       <button class="btn-negro fz-b" id="btn-rutinas"><span class="bn-sym">${SIMBOLO.fuerza}</span><b>Mis rutinas</b></button>
       <button class="btn-negro fz-b" id="btn-historial"><span class="bn-sym">${ic('calendario')}</span><b>Historial</b></button>
@@ -1024,8 +1140,54 @@ function renderFuerza(hoy) {
   bindSemana(hoy);
   $('#btn-tabata').addEventListener('click', ev => porTiempo ? abrirTabata(ev, presetDesdeDetalle(sel.sesion, sel.detalle)) : abrirTabata(ev));
   $('#btn-rutinas').addEventListener('click', ev => verRutinas(ev));
+  $('#btn-otra').addEventListener('click', () => { abrirSheet(); formOtra(); });
   $('#btn-historial').addEventListener('click', ev => verHistorialFuerza(ev, fz));
   $$('#rueda .next').forEach(c => { c.classList.add('pos0'); c.addEventListener('click', () => c.classList.toggle('flipped')); });
+}
+// Apartado "Cambio de actividad": si el día cuenta, qué ganas, qué pierdes y a qué vigilar.
+function cambioHTML(s, v) {
+  const [cls, txt] = ESTADO_FZ[v.estado];
+  const lista = (tit, xs, k) => xs.length ? `<div class="cb-grupo ${k}"><b>${tit}</b>${xs.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : '';
+  return `<div class="card cambio">
+    <div class="cb-head"><span>${v.prevista ? `En lugar de <b class="cap">${esc(v.prevista)}</b>` : 'No había fuerza prevista'}</span>
+      <span class="pill cb-${cls}">${cls === 'ok' ? '✓' : '◐'} ${txt}</span></div>
+    ${v.prevista ? `<p class="muted">Carga ${fmt(v.carga)} frente a ~${fmt(v.cargaPrevista)} de la rutina prevista${v.estado === 'parcial' ? ': no es suficiente para dar el día por cumplido' : ''}.</p>` : ''}
+    ${lista('Ganas', v.gana, 'gana')}${lista('Pierdes', v.pierde, 'pierde')}${lista('Ojo', v.ojo, 'ojo')}
+  </div>`;
+}
+// Registrar otra actividad (fútbol, pádel, bici…) en lugar de la fuerza del plan. Muestra al momento qué ganas y qué pierdes.
+function formOtra() {
+  const { fecha } = ahora(), plan = planDia(fecha);
+  const SUG = ['fútbol', 'pádel', 'tenis', 'baloncesto', 'bici', 'natación', 'gimnasio', 'yoga', 'escalada', 'senderismo'];
+  $('#sheet-title').textContent = 'Otra actividad';
+  $('#sheet-body').innerHTML = `<div class="stack">
+    ${plan && esFuerza(plan) ? `<p class="muted">Hoy tocaba <b>${esc(plan.sesion)}</b>. Si lo cambias, APEX valora si es suficiente.</p>` : ''}
+    <label>Actividad<input id="o-act" list="o-sug" placeholder="fútbol" autocapitalize="off"></label>
+    <datalist id="o-sug">${SUG.map(x => `<option value="${x}">`).join('')}</datalist>
+    <div class="chips-sug">${SUG.slice(0, 6).map(x => `<button class="tag" data-sug="${x}">${x}</button>`).join('')}</div>
+    <div class="row2"><label>Fecha<input id="o-f" type="date" value="${fecha}"></label>
+      <label>Duración (min)<input id="o-min" type="number" inputmode="numeric" placeholder="60"></label></div>
+    <label>Esfuerzo (RPE 1–10)<input id="o-rpe" type="number" inputmode="numeric" min="1" max="10" placeholder="6"></label>
+    <label>Notas / molestias<input id="o-notas" placeholder="p. ej. partido con amigos, rodillas bien"></label>
+    <div id="o-prev"></div>
+    <button class="btn primary" id="o-save">Guardar actividad</button>
+    <p class="muted">Si la grabas con el reloj, llega sola desde Strava (cada 3 h).</p></div>`;
+  const fila = () => ({ fecha: $('#o-f').value, rutina: limpio($('#o-act').value), duracion_min: Math.round(num($('#o-min').value)), rpe: Math.round(num($('#o-rpe').value)) || '', notas: limpio($('#o-notas').value) });
+  const previa = () => {
+    const f = fila();
+    $('#o-prev').innerHTML = f.rutina && f.duracion_min ? cambioHTML(f, valorarFz({ ...f, carga: f.rpe ? f.rpe * f.duracion_min : '' })) : '';
+  };
+  $$('#sheet-body input').forEach(i => i.addEventListener('input', previa));
+  $$('[data-sug]').forEach(b => b.addEventListener('click', () => { $('#o-act').value = b.dataset.sug; previa(); }));
+  $('#o-save').addEventListener('click', async () => {
+    const f = fila();
+    if (!f.rutina) return toast('Indica la actividad');
+    if (!f.duracion_min) return toast('Indica la duración');
+    const { header } = csv('fuerza');
+    const r = { ...f, carga: f.rpe ? f.rpe * f.duracion_min : '', fuente: 'manual' };
+    try { await appendLines('fuerza', [toLine(header, r)], `otra actividad ${r.fecha} ${r.rutina}`); cerrarSheet(); toast(`${r.rutina} guardado ✓`); render(); }
+    catch (e) { toast(e.message); }
+  });
 }
 // Mis rutinas a pantalla completa (inmersión): cada rutina con sus ejercicios en fichas.
 function verRutinas(ev) {
@@ -1057,9 +1219,10 @@ function verHistorialFuerza(ev, fz) {
       <div class="im-hero"><span class="sym big">${ic('calendario')}</span><b class="im-km" style="font-size:40px">Historial</b>
         <span class="im-sub">${fz.length} sesiones · ${fz.reduce((s, x) => s + num(x.duracion_min), 0)} min en total</span></div>
       ${fz.slice().reverse().map(s => {
-        const d = new Date(s.fecha + 'T12:00:00Z');
+        const d = new Date(s.fecha + 'T12:00:00Z'), v = valorarFz(s);
+        const etiqueta = v.estado === 'prevista' ? '' : ` · ${v.estado === 'parcial' ? '◐' : '✓'} ${ESTADO_FZ[v.estado][1].toLowerCase()}${v.prevista ? ` (en lugar de ${esc(v.prevista)})` : ''}`;
         return `<div class="im-item"><span class="im-day">${DIAS[d.getUTCDay()]} ${d.getUTCDate()} ${MESES[d.getUTCMonth()]}</span>
-          <span><b class="cap">${esc(s.rutina)}</b><br><small>${esc(s.duracion_min)} min${s.rpe ? ' · RPE ' + esc(s.rpe) : ''}${s.notas ? ' · ' + esc(s.notas) : ''}</small></span></div>`;
+          <span><b class="cap">${esc(s.rutina)}</b><br><small>${esc(s.duracion_min)} min${s.rpe ? ' · RPE ' + esc(s.rpe) : ''}${etiqueta}${s.notas ? ' · ' + esc(s.notas) : ''}</small></span></div>`;
       }).join('') || '<p class="im-mot">Aún no has registrado sesiones de fuerza.</p>'}
     </div>`);
 }
@@ -1074,12 +1237,14 @@ function formFuerza() {
       <label>Duración (min)<input id="z-min" type="number" inputmode="numeric" placeholder="35"></label></div>
     <label>Esfuerzo (RPE 1–10)<input id="z-rpe" type="number" inputmode="numeric" min="1" max="10"></label>
     <label>Notas / molestias<input id="z-notas" placeholder="p. ej. rodillas bien, plancha 3×45 s"></label>
-    <button class="btn primary" id="z-save">Guardar sesión</button></div>`;
+    <button class="btn primary" id="z-save">Guardar sesión</button>
+    <button class="btn ghost" id="z-otra">${ICO.balon} He hecho otra actividad (fútbol, pádel…)</button></div>`;
+  $('#z-otra').addEventListener('click', formOtra);
   $('#z-save').addEventListener('click', async () => {
     const min = Math.round(num($('#z-min').value)), rpe = Math.round(num($('#z-rpe').value));
     if (!min) return toast('Indica la duración');
     const { header } = csv('fuerza');
-    const fila = { fecha: $('#z-f').value, rutina: limpio($('#z-rut').value), duracion_min: min, rpe: rpe || '', carga: rpe ? rpe * min : '', notas: limpio($('#z-notas').value) };
+    const fila = { fecha: $('#z-f').value, rutina: limpio($('#z-rut').value), duracion_min: min, rpe: rpe || '', carga: rpe ? rpe * min : '', notas: limpio($('#z-notas').value), fuente: 'manual' };
     try { await appendLines('fuerza', [toLine(header, fila)], `fuerza ${fila.fecha} ${fila.rutina}`); cerrarSheet(); toast('Sesión de fuerza guardada ✓'); render(); }
     catch (e) { toast(e.message); }
   });
@@ -1952,6 +2117,18 @@ function renderAjustes() {
       <p class="muted">Plan gratuito: Google puede usar las fotos para mejorar sus productos.${cfg.gModels?.length ? ` Modelo: ${esc(cfg.gModels[0].replace('models/', ''))}.` : ''}</p>
     </div>
     <button class="btn primary" id="c-save">Guardar y conectar</button>
+    ${(() => { const c = RG.conConfig(cargaCfg()), n = ajustesLog().length; return `<div class="card stack">
+      <h3>Carga externa (fútbol y otros deportes)</h3>
+      <p class="muted">Cada sincronización de Strava revisa las últimas ${c.ventana_horas} h. Si hay deporte no planificado de alto impacto, APEX reajusta la semana solo.</p>
+      <ul class="umbrales">
+        <li>Esfuerzo relativo ≥ <b>${c.esfuerzo_relativo_actividad}</b> en una actividad o ≥ <b>${c.esfuerzo_relativo_dia}</b> en el día</li>
+        <li>≥ <b>${c.duracion_con_fc_media_min}'</b> con FC media ≥ <b>${c.fc_media_lpm}</b></li>
+        <li>FC máx. ≥ <b>${c.fc_max_lpm}</b> y ≥ <b>${c.duracion_con_fc_max_min}'</b></li>
+        <li>"Muy alta" si supera <b>×${String(c.ratio_muy_alta).replace('.', ',')}</b> el esfuerzo de tu última tirada</li>
+      </ul>
+      <p class="muted">Umbrales en running/carga-externa.json (pídeselos cambiar a APEX).</p>
+      <button class="btn ghost" id="c-ajustes">${n ? `Ver ajustes aplicados (${n})` : 'Sin ajustes todavía'}</button>
+    </div>`; })()}
     <div class="card stack">
       <h3>Clave de GitHub (una vez)</h3>
       <ol class="steps">
@@ -1977,6 +2154,7 @@ function renderAjustes() {
       <a class="btn ghost" href="${CLAUDE_URL}" target="_blank" rel="noopener">Abrir el agente (Claude Code)</a>
       <p class="muted">APEX · versión ${VERSION} · ${ultimaCarga ? `datos actualizados ${haceCuanto(ultimaCarga)}` : 'sin datos cargados'}${colaRed.length ? ` · ${colaRed.length} cambios por subir` : ''}</p>
     </div>`;
+  $('#c-ajustes')?.addEventListener('click', ev => verAjuste(ev));
   $('#c-gtope')?.addEventListener('change', e => {
     const v = Math.max(0, num(e.target.value)); cfg.gTope = v; saveCfg();
     toast(v ? `Tope de Gemini: ${eur(v)} al mes ✓` : 'Gemini sin tope de gasto ✓'); renderAjustes();
@@ -2205,10 +2383,10 @@ function contextoDia(f, excluir) {
   const act = csv('actividad').rows.slice(-14).map(r => num(r.kcal_activas)).filter(Boolean);
   const media = act.length ? Math.round(act.reduce((a, b) => a + b, 0) / act.length) : 0;
   const run = filasDe('entrenos', f).map(e => `${e.distancia_km} km`).join(' + ');
-  const fz = filasDe('fuerza', f).length > 0;
+  const fz = filasDe('fuerza', f).map(s => `${s.rutina} ${s.duracion_min} min`).join(' + ');
   return `Contexto de mi día (${fechaLarga(f)}): sin contar esta comida llevo ${ya ? `${ya} (total ${Math.round(n.t.kcal)} kcal)` : '0 kcal'}.
 Gasto: TMB ${n.tmb} kcal + kcal activas del reloj ${n.act ? `= ${Math.round(n.gasto)} kcal hoy` : `(aún sin cerrar el día; mi media es ${media || '≈600'} kcal activas)`}.
-${run ? `Hoy he corrido ${run}.` : 'Hoy no he corrido.'}${fz ? ' Hoy he hecho fuerza.' : ''} Objetivo: ${p.objetivo || 'perder grasa'}${n.protRef ? `; proteína de referencia ${n.protRef} g/día` : ''}.`;
+${run ? `Hoy he corrido ${run}.` : 'Hoy no he corrido.'}${fz ? ` Hoy he hecho: ${fz}.` : ''} Objetivo: ${p.objetivo || 'perder grasa'}${n.protRef ? `; proteína de referencia ${n.protRef} g/día` : ''}.`;
 }
 const TONOS = ['ligero', 'equilibrado', 'copioso'];
 function valoracionDe(out) {
@@ -2962,7 +3140,7 @@ function celebrarFuerza(s, alFin) {
     <rect x="366" y="4" width="16" height="32" rx="3"/><rect x="352" y="9" width="10" height="22" rx="3"/></svg>`).join('');
   victoria({
     clase: 'vic-fz', alFin, duracion: 2000, escena: barras + grito('¡FUERZA!'), destino: '.fz-logro',
-    tarjeta: `<span class="vic-tag vic-pieza" style="--i:0">Fuerza completada</span>
+    tarjeta: `<span class="vic-tag vic-pieza" style="--i:0">${{ prevista: 'Fuerza completada', cumple: 'Fuerza cambiada · cumple', parcial: 'Actividad registrada', extra: 'Actividad extra' }[valorarFz(s).estado]}</span>
       <b class="vic-big vic-pieza cap" style="--i:1;font-size:34px">${esc(s.rutina)}</b>
       <span class="vic-sub vic-pieza" style="--i:2">${DIAS_LARGOS[dow(s.fecha)]} ${diaMes(s.fecha)}</span>
       <div class="vic-stats">${piezas([['Duración', `${esc(s.duracion_min)} min`], s.rpe && ['Esfuerzo', `RPE ${esc(s.rpe)}`], s.carga && ['Carga', esc(s.carga)], s.notas && ['Notas', esc(s.notas)]])}</div>`,
