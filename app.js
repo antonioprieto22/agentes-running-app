@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.31.0';
+const VERSION = '2.31.1';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -1524,6 +1524,22 @@ async function sincronizarStrava() {
   // Si es antigua (no se celebra), se abre directamente analizada.
   if (e.fecha < addDays(ahora().fecha, -1) || celebrados.has(refRun(e))) { abrirTrasCelebrar = null; setTimeout(() => mostrarAnalizada(e), 700); }
 }
+// Simulación (sin tocar Strava ni los datos): mismo recorrido que una sincronización real con una carrera ya registrada.
+async function simularSync(e) {
+  if (syncEnCurso) return;
+  syncEnCurso = true;
+  const barra = barraSync(), espera = ms => new Promise(r => setTimeout(r, ms));
+  $('#sync-fill').style.transition = 'width 1.2s ease';
+  for (const [t, p] of [['Pidiendo la sincronización…', 6], ['En cola en GitHub…', 15], ['Preparando la conexión…', 34], ['Importando de Strava…', 61], ['Guardando tus actividades…', 82], ['Cargando tus datos…', 95], ['Listo', 100]]) {
+    $('#sync-txt').textContent = t; $('#sync-fill').style.width = p + '%'; $('#sync-pct').textContent = p + ' %';
+    await espera(t === 'Listo' ? 800 : 1300);
+  }
+  barra.classList.remove('on'); setTimeout(() => barra.remove(), 400); syncEnCurso = false;
+  cerrarSheet();
+  runTab = 'resumen';
+  if (seccion !== 'run') irA('run', 'left'); else render();
+  setTimeout(() => celebrarRun(e, () => mostrarAnalizada(e)), 700);
+}
 // La actividad analizada en el centro: espera a que termine el análisis automático (máx. ≈1 min) y abre la inmersión.
 async function mostrarAnalizada(e) {
   if (cfg.gemini && !analisisDe(e)) {
@@ -2532,7 +2548,7 @@ function inmersion(e, ev) {
         return ''   // los parciales por actividad no se muestran: el desglose útil son las series reales
           + (resto ? `<section class="im-sec"><h4>${ic('nota')} Notas</h4><p class="im-mot">${esc(resto)}</p></section>` : '');
       })()}
-      <div class="im-links">${(e.strava_id || '').includes('+') ? '<button class="im-link" id="im-separar">Revisar las actividades de este día</button>' : ''}<button class="im-link" id="im-cele">Repetir celebración</button></div>
+      <div class="im-links">${(e.strava_id || '').includes('+') ? '<button class="im-link" id="im-separar">Revisar las actividades de este día</button>' : ''}<button class="im-link" id="im-cele">Repetir celebración</button><button class="im-link" id="im-sim">Simular sincronización</button></div>
     </div>`;
   ov.hidden = false;
   document.body.classList.add('inmerso');
@@ -2545,6 +2561,7 @@ function inmersion(e, ev) {
   $('#im-close').addEventListener('click', cerrar);
   bindFaltan(e);
   $('#im-cele')?.addEventListener('click', () => { cerrar(); setTimeout(() => celebrarRun(e), 600); });
+  $('#im-sim')?.addEventListener('click', () => { cerrar(); setTimeout(() => simularSync(e), 600); });
   $('#im-separar')?.addEventListener('click', async () => {
     const b = $('#im-separar'); b.disabled = true; b.innerHTML = '<i class="spinner"></i> Separando…';
     try { await separarSesion(e); cerrar(); setTimeout(() => { render(); }, 600); }
