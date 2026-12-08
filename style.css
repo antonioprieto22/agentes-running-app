@@ -589,6 +589,12 @@ body.inmerso main, body.inmerso .top { transform: scale(.94); filter: blur(2px);
 .im-item small { color: #9a9a9a; }
 .im-mot { color: #bdbdbd; font-size: 14px; }
 .im-ok { color: #39ff88; font-weight: 700; }
+/* 2.29: reprogramación con diagnóstico y confirmación */
+.im-diag { padding: 10px 12px; border-radius: var(--r-md); background: #18181b; border-left: 3px solid var(--im); color: #e8e8e8; font-size: 14px; line-height: 1.4; margin-bottom: 10px; }
+.im-preg { color: #fff; font-weight: 700; margin: 12px 0 10px; line-height: 1.35; }
+.im-prop { cursor: pointer; }
+.im-prop .im-chk { margin-left: auto; width: 22px; height: 22px; accent-color: var(--im); flex: none; }
+.im-sec.plan .im-links { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .im-btn { width: 100%; padding: 14px; border-radius: var(--r-md); background: var(--im); color: #000; font-weight: 800; }
 #inmersion .ficha { background: #111; border-color: #262626; }
 #inmersion .ficha span { color: #9a9a9a; }

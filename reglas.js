@@ -277,10 +277,11 @@
       `⚠ ${nombreNivel(aj.nivel)} por actividad externa`,
       ...acts.map(x => '- ' + x),
       aj.ratio != null ? `Ratio: ${aj.re_total} / ${aj.tirada.re} (tirada del ${aj.tirada.fecha.slice(8)}/${aj.tirada.fecha.slice(5, 7)}) ≈ ${coma(aj.ratio.toFixed(1))}` : 'Ratio: n/d (sin esfuerzo relativo de la tirada)',
-      'Semana reajustada:',
+      aj.estado === 'propuesto' ? 'Propuesta (pendiente de tu confirmación en la app):' : 'Semana reajustada:',
       ...aj.cambios.map(k => `- ${DL[k.dia] || k.dia} ${k.fecha.slice(8)}/${k.fecha.slice(5, 7)}: ${resumenCambio(k)}`),
       'Antes de la tirada: test de carga (0–10: piernas cargadas · bajar escalones · sentadilla a una pierna; manda el peor) → 0–2 completa · 3–4 −25 % · ≥5 no correr.',
       'El volumen perdido no se recupera.',
+      ...(aj.estado === 'propuesto' ? ['¿Te parece bien este ajuste o prefieres mantener el plan original / modificar algún día?'] : []),
     ].join('\n');
   }
 
