@@ -1090,3 +1090,22 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .pers-op.reducir .pers-sym { background: #2563eb; }
 .pers-op:disabled { opacity: .45; }
 .pers-op:not(:disabled):active { transform: scale(.98); }
+
+/* 2.31: barra de sincronización con Strava (naranja, progreso real del sync) */
+.sync-st { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); z-index: 70; width: min(92vw, 420px);
+  transform: translate(-50%, -140%); transition: transform .45s cubic-bezier(.22,1,.36,1);
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border-radius: 18px;
+  background: color-mix(in srgb, var(--card) 94%, transparent); border: 1px solid var(--line); color: var(--text);
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.sync-st.on { transform: translate(-50%, 0); }
+.sync-st .grow { display: grid; gap: 7px; }
+.sync-st b { font-size: 13.5px; font-weight: 700; }
+.sync-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: #fc4c02; color: #fff; }
+.sync-ico svg { width: 18px; height: 18px; fill: currentColor; }
+.sync-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, #fc4c02 16%, var(--line)); overflow: hidden; }
+.sync-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #ff7a3d, #fc4c02); transition: width .35s linear;
+  background-size: 200% 100%; animation: syncBrillo 1.4s linear infinite; }
+@keyframes syncBrillo { from { background-position: 0 0; } to { background-position: -200% 0; } }
+.sync-pct { font-size: 13px; font-weight: 800; color: #fc4c02; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.sync-st.error .sync-bar i { background: #e11d48; animation: none; }
+.sync-st.error .sync-pct { color: #e11d48; }

@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.30.0';
+const VERSION = '2.31.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -1438,10 +1438,99 @@ function ultimaSyncStrava() {
     $('#st-run').textContent = run.conclusion && run.conclusion !== 'success' ? 'error' : min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
   }).catch(() => {});
 }
+// Sincronización bajo demanda con barra de progreso naranja. Lanza el sync de GitHub Actions, sigue sus pasos reales
+// (en cola → preparando → importando de Strava → guardando), recarga los datos SIN recargar la página y enseña lo nuevo:
+// animación completa del logro y, al terminar, la actividad analizada en el centro de la pantalla.
+let syncEnCurso = false;
+let abrirTrasCelebrar = null;   // ref de la carrera recién sincronizada: tras su celebración se abre analizada
+const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando la conexión'], [/sincronizar/i, 'Importando de Strava'], [/guardar|commit|push|post/i, 'Guardando tus actividades']];
+function barraSync() {
+  let b = $('#sync-st');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'sync-st'; b.className = 'sync-st';
+    b.innerHTML = `<span class="sync-ico">${ICON_STRAVA}</span>
+      <div class="grow"><b id="sync-txt">Pidiendo la sincronización…</b><div class="sync-bar"><i id="sync-fill"></i></div></div>
+      <span class="sync-pct" id="sync-pct">0 %</span>`;
+    document.body.appendChild(b);
+  }
+  requestAnimationFrame(() => b.classList.add('on'));
+  return b;
+}
 async function sincronizarStrava() {
+  if (syncEnCurso) return toast('Ya estoy sincronizando con Strava');
+  syncEnCurso = true;
+  const barra = barraSync();
+  let pct = 0, techo = 8;               // lo que se ve y hasta dónde puede avanzar sin noticias nuevas
+  const pinta = (txt, objetivo, nuevoTecho) => {
+    if (txt) $('#sync-txt').textContent = txt;
+    if (objetivo != null) pct = Math.max(pct, objetivo);
+    if (nuevoTecho != null) techo = Math.max(techo, nuevoTecho);
+    $('#sync-fill').style.width = pct + '%'; $('#sync-pct').textContent = Math.round(pct) + ' %';
+  };
+  const avance = setInterval(() => { if (pct < techo - 1) pinta(null, pct + Math.max(0.15, (techo - pct) / 40)); }, 250);
+  const fin = (ok, msg) => {
+    clearInterval(avance);
+    if (ok) pinta('Listo', 100);
+    else barra.classList.add('error');
+    setTimeout(() => { barra.classList.remove('on'); setTimeout(() => barra.remove(), 400); syncEnCurso = false; }, ok ? 700 : 2600);
+    if (msg) toast(msg);
+  };
+  pinta('Pidiendo la sincronización…', 2, 8);
+  const t0 = Date.now() - 15000;
   const res = await repoApi('actions/workflows/strava-sync.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }).catch(() => null);
-  if (res?.status === 204) { toast('Sincronizando con Strava… (≈1 min)'); setTimeout(cargar, 75000); }
-  else toast('Para sincronizar desde aquí, añade a tu clave de GitHub el permiso "Actions: Read and write"');
+  if (res?.status !== 204) return fin(false, 'Para sincronizar desde aquí, añade a tu clave de GitHub el permiso "Actions: Read and write"');
+  pinta('En cola en GitHub…', 8, 18);
+  // Antes de cargar: qué carreras había, para saber cuál es la nueva.
+  const antes = new Set(csv('entrenos').rows.map(refDe));
+  const espera = ms => new Promise(r => setTimeout(r, ms));
+  let run = null;
+  try {
+    for (let i = 0; i < 100; i++) {        // máx. ≈5 min
+      await espera(3000);
+      if (!run) {
+        const r = await repoApi('actions/workflows/strava-sync.yml/runs?event=workflow_dispatch&per_page=5');
+        run = r.ok ? (await r.json()).workflow_runs?.find(x => Date.parse(x.created_at) >= t0) : null;
+        if (!run) continue;
+      } else {
+        const r = await repoApi(`actions/runs/${run.id}`);
+        if (r.ok) run = await r.json();
+      }
+      if (run.status === 'completed') break;
+      if (run.status !== 'in_progress') { pinta('En cola en GitHub…', 12, 20); continue; }
+      // Progreso real: pasos terminados del trabajo / pasos totales.
+      const j = await repoApi(`actions/runs/${run.id}/jobs`).then(r => r.ok ? r.json() : null).catch(() => null);
+      const pasos = j?.jobs?.[0]?.steps || [];
+      const hechos = pasos.filter(s => s.status === 'completed').length, actual = pasos.find(s => s.status === 'in_progress');
+      const txt = actual ? (PASOS_SYNC.find(([re]) => re.test(actual.name)) || [0, 'Sincronizando'])[1] + '…' : 'Sincronizando…';
+      const base = 20 + 65 * (pasos.length ? hechos / pasos.length : 0.3);
+      pinta(txt, base, Math.min(85, 20 + 65 * (pasos.length ? (hechos + 1) / pasos.length : 0.6)));
+    }
+    if (run?.status !== 'completed') return fin(false, 'La sincronización está tardando demasiado: lo verás en la próxima carga');
+    if (run.conclusion !== 'success') return fin(false, 'La sincronización con Strava ha fallado: inténtalo en un rato');
+    pinta('Cargando tus datos…', 88, 97);
+    await cargar(true);
+  } catch (e) { return fin(false, esErrorRed(e) ? 'Sin conexión: no he podido sincronizar' : e.message); }
+  const nuevas = csv('entrenos').rows.filter(e => !antes.has(refDe(e)));
+  fin(true);
+  // Lo nuevo, sin recargar: se cierran hojas y capas y se celebra como al entrar en la app.
+  cerrarSheet();
+  if (!$('#inmersion').hidden) { $('#inmersion').classList.remove('open'); $('#inmersion').hidden = true; document.body.classList.remove('inmerso'); }
+  const e = nuevas.sort((a, b) => a.fecha.localeCompare(b.fecha)).at(-1);
+  if (!e) { render(); if (!csv('fuerza').rows.some(r => r.fuente === 'strava')) toast('Strava al día: no hay actividades nuevas'); return; }
+  abrirTrasCelebrar = refRun(e);
+  runTab = 'resumen';
+  if (seccion !== 'run') irA('run', 'left'); else render();
+  // Si es antigua (no se celebra), se abre directamente analizada.
+  if (e.fecha < addDays(ahora().fecha, -1) || celebrados.has(refRun(e))) { abrirTrasCelebrar = null; setTimeout(() => mostrarAnalizada(e), 700); }
+}
+// La actividad analizada en el centro: espera a que termine el análisis automático (máx. ≈1 min) y abre la inmersión.
+async function mostrarAnalizada(e) {
+  if (cfg.gemini && !analisisDe(e)) {
+    if (!enCurso.has(refDe(e))) analizarAuto(e);
+    for (let i = 0; i < 40 && !analisisDe(e) && !fallidos.has(refDe(e)); i++) await new Promise(r => setTimeout(r, 1500));
+  }
+  if (!celebrando && $('#inmersion').hidden) inmersion(e);
 }
 // Apartado "Cambio de actividad": si el día cuenta, qué ganas, qué pierdes y a qué vigilar.
 function cambioHTML(s, v) {
@@ -3417,7 +3506,8 @@ function celebrarPendientes(hoy) {
   if (e && !celebrados.has(refRun(e))) {
     if (seccion !== 'run') { runTab = 'resumen'; irA('run', 'left'); return; }   // el render de Running vuelve a llamar aquí
     if (runTab !== 'resumen') { irRunTab('resumen'); return; }
-    return celebrarRun(e);
+    // Recién sincronizada desde la app: tras la animación completa, se abre ya analizada.
+    return celebrarRun(e, abrirTrasCelebrar === refRun(e) ? () => { abrirTrasCelebrar = null; mostrarAnalizada(e); } : undefined);
   }
   if (seccion === 'fuerza') { const s = fzRows().filter(x => x.fecha === hoy && !pendienteFz(x)).at(-1); if (s && !celebrados.has(refFz(s))) return celebrarFuerza(s); }
 }
