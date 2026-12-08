@@ -285,7 +285,51 @@
     ].join('\n');
   }
 
+  // ---------- Revisión semanal (al cerrar la semana o al completar sus 3 entrenos de running) ----------
+  // Km previstos de una fila del plan: "10 km", series "5×400 m" + minutos sueltos, o minutos a ~7:18/km.
+  function kmPlan(x) {
+    // Sin lo que había antes de un ajuste: «(era series: 2×2000 m …)» no cuenta.
+    const d = norm(`${x.sesion} ${x.detalle}`).replace(/\(era [^)]*\)/g, '');
+    const km = d.match(/(\d+(?:[.,]\d+)?)\s*km/);
+    if (km) return +km[1].replace(',', '.');
+    let reps = 0;
+    for (const m of d.matchAll(/(\d+)\s*[x×]\s*(\d+)\s*m\b/g)) reps += (+m[1] * +m[2]) / 1000;
+    const mins = [...d.matchAll(/(\d+):00/g)].map(m => +m[1]);
+    if (reps) return Math.round((reps + mins.reduce((a, b) => a + b, 0) / 7) * 10) / 10;
+    return mins.length ? Math.round(mins[0] / 7.3 * 10) / 10 : 0;
+  }
+  const esRunPlan = x => !/^(descanso|fuerza)/.test(norm(x.sesion));
+  // Motivos en las NOTAS: externos (no es fatiga) frente a señales de sobrecarga.
+  const NOTA_EXTERNA = /tiempo|agenda|trabajo|prisa|lluvia|llov|clima|calor|frio|viento|viaje|horario|almuerzo|reunion|familia|niños|ninos/;
+  const NOTA_MALA = /dolor|molest|fatiga|cansad|sobrecarg|pinchazo|lesion|agotad|tirantez|pulso alto|pulsaciones altas/;
+  const NOTA_BUENA = /perfect|bien|buen|genial|fresc|comod|suelt/;
+
+  // Lo previsto frente a lo hecho en la semana que empieza en «lunes» y el caso de la regla de reprogramación:
+  //   A = molestias o fatiga en las notas → descarga o ajuste conservador.
+  //   B = volumen muy por debajo (<70 %) sin señales de sobrecarga (motivo externo o sin motivo) → NO descargar: reactivar.
+  //   normal = semana cumplida.
+  function balanceSemana({ plan, entrenos, lunes }) {
+    const dom = addDays(lunes, 6);
+    const prev = plan.filter(x => x.fecha >= lunes && x.fecha <= dom && esRunPlan(x));
+    const hechos = entrenos.filter(e => e.fecha >= lunes && e.fecha <= dom);
+    const kmPrev = Math.round(prev.reduce((s, x) => s + kmPlan(x), 0) * 10) / 10;
+    const kmHecho = Math.round(hechos.reduce((s, e) => s + (+e.distancia_km || 0), 0) * 10) / 10;
+    const notas = hechos.map(e => `${e.fecha}: ${e.notas || ''}`).filter(n => n.length > 12);
+    const txt = norm(hechos.map(e => e.notas).join(' · '));
+    const mala = NOTA_MALA.test(txt), externa = NOTA_EXTERNA.test(txt), buena = NOTA_BUENA.test(txt);
+    const cumplimiento = kmPrev ? kmHecho / kmPrev : 1;
+    const caso = mala ? 'A' : cumplimiento < 0.7 ? 'B' : 'normal';
+    const motivo = caso === 'A' ? 'las notas hablan de molestias o fatiga'
+      : caso === 'B' ? (externa ? `volumen perdido por un motivo externo${buena ? ' con buenas sensaciones' : ''}: no es fatiga` : 'semana con muy poco volumen y sin señales de sobrecarga')
+      : 'semana cumplida';
+    return { lunes, domingo: dom, kmPrev, kmHecho, sesPrev: prev.length, sesHechas: hechos.length, cumplimiento, caso, motivo, externa, buena, mala, notas };
+  }
+  // ¿Toca la revisión de la semana «lunes»? Al registrar su 3.er entreno o cuando la semana ya terminó.
+  const revisionToca = ({ entrenos, lunes, hoy }) =>
+    hoy > addDays(lunes, 6) || entrenos.filter(e => e.fecha >= lunes && e.fecha <= addDays(lunes, 6)).length >= 3;
+
   g.APEXReglas = {
+    kmPlan, balanceSemana, revisionToca,
     norm, actividadDe, esRutina, valorarSesion, rpePorFc, GRUPO,
     CONFIG, conConfig, MARCA, TEST, nombreNivel, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testCarga, mensajeAjuste, resumenCambio,
     limpiarDetalle, fuerzaASustituir, moverRunning, cambiarFilas,

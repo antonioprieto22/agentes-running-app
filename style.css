@@ -610,6 +610,10 @@ body.inmerso main, body.inmerso .top { transform: scale(.94); filter: blur(2px);
 #inmersion .rueda-dots i { background: #2a2a2a; }
 #inmersion .rueda-dots i.on { background: #fc4c02; }
 #inmersion .rueda-hint { color: #8a8a8a; margin-top: 0; }
+/* 2.30: la noria de Fuerza, en su morado (no en el naranja de Running) */
+#inmersion.prox-fz { --r-acc: var(--f-acc); --r-acc2: var(--f-acc2); --r-acc3: var(--f-acc3); --r-glow: var(--f-glow); }
+#inmersion.prox-fz .ficha b { color: var(--f-txt); }
+#inmersion.prox-fz .rueda-dots i.on { background: var(--f-acc); }
 
 /* ---------- Temporizador ---------- */
 #inmersion.im-timer { display: grid; grid-template-rows: auto 1fr; transition: clip-path .6s cubic-bezier(.7,0,.2,1), background .5s; }
@@ -1058,3 +1062,31 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 #inmersion .cb-ok { background: rgba(57,255,136,.14); color: #39ff88; }
 #inmersion .cb-mid { background: rgba(251,191,36,.14); color: #fbbf24; }
 #inmersion .cb-reclas { color: #f5f5f4; border-color: #2a2a2e; }
+
+/* 2.30: el plato nunca se sale de la hoja. Un grid sin columnas definidas se ensancha con el texto
+   más largo (nombre de alimento o valoración de APEX) y arrastraba la valoración y el botón Guardar fuera de pantalla. */
+.sheet-card { overflow-x: hidden; }
+#sheet-body > * { min-width: 0; max-width: 100%; }
+.plato { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.plato > * { min-width: 0; }
+.meal-val { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.mv-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plato .item .name { flex: 1; min-width: 0; }
+.plato .btn { white-space: normal; overflow-wrap: anywhere; }
+/* 2.30: revisión semanal */
+.rev-chip { width: 100%; text-align: left; }
+.rev-chip .grow { display: grid; gap: 2px; flex: 1; }
+.rev-chip small { color: var(--muted); font-weight: 500; }
+#inmersion.im-rev { --im: #fc4c02; }
+/* 2.30: Personalizar plan (aumentar / mantener / reducir la carga) */
+.pers-ops { display: grid; gap: 8px; margin-top: 12px; }
+.pers-ops[hidden] { display: none; }
+.pers-op { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: var(--r-md); background: #141416; border: 1px solid #2a2a2e; color: #eee; text-align: left; }
+.pers-op .grow { display: grid; gap: 2px; }
+.pers-op small { color: #9a9a9a; font-weight: 500; font-size: 12.5px; }
+.pers-sym { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; font-weight: 800; font-size: 18px; color: #fff; }
+.pers-op.aumentar .pers-sym { background: #16a34a; }
+.pers-op.mantener .pers-sym { background: #3f3f46; }
+.pers-op.reducir .pers-sym { background: #2563eb; }
+.pers-op:disabled { opacity: .45; }
+.pers-op:not(:disabled):active { transform: scale(.98); }

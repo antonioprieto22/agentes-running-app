@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.29.0';
+const VERSION = '2.30.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -740,22 +740,15 @@ const DIAS_LARGOS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'vier
 const esSesion = x => !/^(descanso|fuerza)/.test(norm(x.sesion));
 
 // km estimados de una sesión del plan (≈7,3 min/km en Z2).
-function kmPlan(x) {
-  const d = norm(`${x.sesion} ${x.detalle}`);
-  const km = d.match(/(\d+(?:[.,]\d+)?)\s*km/);
-  if (km) return num(km[1]);
-  let reps = 0;
-  for (const m of d.matchAll(/(\d+)\s*[x×]\s*(\d+)\s*m\b/g)) reps += (+m[1] * +m[2]) / 1000;
-  const mins = [...d.matchAll(/(\d+):00/g)].map(m => +m[1]);
-  if (reps) return r1(reps + mins.reduce((a, b) => a + b, 0) / 7);
-  return mins.length ? r1(mins[0] / 7.3) : 0;
-}
+const kmPlan = x => RG.kmPlan(x);   // misma estimación que APEX (app/reglas.js)
 
 // Análisis guardados en running/analisis.md
 const refDe = e => e.strava_id || `${e.fecha}|${e.distancia_km}`;
+// Referencia de un análisis: una sesión o una revisión semanal ("semana-AAAA-MM-DD").
+const refAn = e => typeof e === 'string' ? e : refDe(e);
 function analisisDe(e) {
   const txt = D.analisis?.text || '';
-  const i = txt.indexOf(`<!-- ref:${refDe(e)} -->`);
+  const i = txt.indexOf(`<!-- ref:${refAn(e)} -->`);
   if (i < 0) return null;
   const fin = txt.indexOf('\n## ', i);
   return txt.slice(txt.lastIndexOf('## ', i), fin < 0 ? undefined : fin).trim();
@@ -825,7 +818,7 @@ function renderRun(hoy, dir) {
   // Con el logro del día hecho, la noria se esconde tras un botón negro.
   const ocultarRueda = hoyE && ruedaN && !verProx;
   const sig = pend[0], dSig = sig && new Date(sig.fecha + 'T12:00:00Z');
-  body.innerHTML = `${ajusteHTML(hoy)}${testCargaHTML(hoy)}${chip}${recuperacionHTML()}
+  body.innerHTML = `${revisionHTML(hoy)}${ajusteHTML(hoy)}${testCargaHTML(hoy)}${chip}${recuperacionHTML()}
     ${ocultarRueda ? `<button class="btn-negro" id="btn-prox">
         <span class="bn-sym">${SIMBOLO[tipoSesion(`${sig.sesion} ${sig.detalle}`)]}</span>
         <span class="grow"><b>Próximas sesiones</b><small>${sig.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[dSig.getUTCDay()]} · ${esc(sig.sesion)}</small></span>
@@ -850,6 +843,7 @@ function renderRun(hoy, dir) {
   }));
   $('#btn-prox')?.addEventListener('click', ev => abrirProximas(pend.map(tarjeta).join(''), pend.length, ev));
   bindAjuste(hoy);
+  $('#chip-rev')?.addEventListener('click', ev => { const b = revisionPendiente(hoy); if (b) verRevision(ev, b); });
   arrancarRecuperacion();
   if (hoyE) {
     $('#logro')?.addEventListener('click', ev => {
@@ -906,13 +900,13 @@ function verAjuste(ev, a) {
   const { fecha: hoy } = ahora(), p = testPendiente(hoy), log = ajustesLog();
   const lun = lunes(a.cambios[0]?.fecha || hoy), cambiados = new Set(a.cambios.map(c => c.fecha));
   const prop = estadoAj(a) === 'propuesto';
-  // Propuesta: se ve la semana como quedaría (el plan aún no se ha tocado); cada día cambiado lleva su casilla para «Modificar algún día».
+  // Propuesta: se ve la semana como quedaría (el plan aún no se ha tocado).
   const semana = Array.from({ length: 7 }, (_, i) => addDays(lun, i)).map(f => {
     const c = prop ? a.cambios.filter(k => k.fecha === f).at(-1) : null;
     const x = c ? { sesion: c.despues.sesion, detalle: c.despues.detalle } : planRows().find(r => r.fecha === f);
     const det = x && esSesion(x) ? RG.limpiarDetalle(x.detalle).split(/\s+·\s+/)[0] : '';
-    return `<label class="im-item aj-dia ${cambiados.has(f) ? 'cambiado' : ''}"><span class="im-day">${DIAS[dow(f)]} ${ddmm(f)}</span>
-      <span><b class="cap">${esc(x ? x.sesion : 'descanso')}</b>${det ? ` · ${esc(det)}` : ''}</span>${c ? `<input type="checkbox" class="im-chk aj-chk" value="${f}" checked hidden>` : ''}</label>`;
+    return `<div class="im-item aj-dia ${cambiados.has(f) ? 'cambiado' : ''}"><span class="im-day">${DIAS[dow(f)]} ${ddmm(f)}</span>
+      <span><b class="cap">${esc(x ? x.sesion : 'descanso')}</b>${det ? ` · ${esc(det)}` : ''}</span></div>`;
   }).join('');
   const cerrar = abrirCapa(ev, 'im-aj', `
     <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
@@ -924,9 +918,14 @@ function verAjuste(ev, a) {
           <span><b>${x.min}'</b> · FC ${x.fc_media ?? '?'}/${x.fc_max ?? '?'} · esfuerzo ${x.re ?? '?'}</span></div>`).join('')}
       </section>
       <section class="im-sec plan"><h4>${ic('calendario')} ${prop ? 'Semana propuesta' : 'Semana reajustada'}</h4>${semana}
-        ${prop ? `<p class="im-preg">¿Te parece bien este ajuste o prefieres mantener el plan original / modificar algún día?</p>
+        ${prop ? `<p class="im-preg">${PREGUNTA_AJUSTE}</p>
           <button class="im-btn" id="aj-apply">Aplicar al plan</button>
-          <div class="im-links"><button class="im-link" id="aj-keep">Mantener plan original</button><button class="im-link" id="aj-mod">Modificar algún día</button></div>` : ''}
+          <div class="im-links"><button class="im-link" id="aj-keep">Mantener plan original</button><button class="im-link" id="aj-pers">Personalizar plan</button></div>
+          <div class="pers-ops" id="aj-pers-ops" hidden>
+            <button class="pers-op aumentar" disabled><span class="pers-sym">↑</span><span class="grow"><b>Aumentar la carga</b><small>No disponible justo después de un exceso de carga</small></span></button>
+            <button class="pers-op mantener" data-aj="mantener"><span class="pers-sym">=</span><span class="grow"><b>Mantener la carga</b><small>Sigue el plan original, sin el ajuste</small></span></button>
+            <button class="pers-op reducir" data-aj="reducir"><span class="pers-sym">↓</span><span class="grow"><b>Reducir la carga</b><small>Aplica el ajuste de protección propuesto</small></span></button>
+          </div>` : ''}
       </section>
       ${p || a.test_carga ? `<section class="im-sec falta"><h4>${ICO.rodilla} Test de carga</h4>
         ${a.test_carga ? `<p class="im-mot">Hecho el ${ddmm(a.test_carga.fecha)}: ${a.test_carga.nota}/10 → <b>${esc(a.test_carga.texto)}</b></p>` : ''}
@@ -937,16 +936,15 @@ function verAjuste(ev, a) {
       </section>` : ''}
     </div>`);
   $('#aj-test')?.addEventListener('click', () => { cerrar(); abrirSheet(); formTestCarga(p); });
-  $('#aj-mod')?.addEventListener('click', () => {
-    document.querySelectorAll('.aj-chk').forEach(c => { c.hidden = false; });
-    $('#aj-mod').remove(); $('#aj-apply').textContent = 'Aplicar los días marcados';
-  });
+  $('#aj-pers')?.addEventListener('click', () => { $('#aj-pers-ops').hidden = !$('#aj-pers-ops').hidden; });
   const decidir = async (b, fechas) => {
     b.disabled = true;
     try { await confirmarAjuste(a, fechas); toast(fechas.length ? 'Plan actualizado ✓' : 'Plan original mantenido'); cerrar(); render(); }
     catch (err) { toast(err.message); b.disabled = false; }
   };
-  $('#aj-apply')?.addEventListener('click', () => decidir($('#aj-apply'), [...document.querySelectorAll('.aj-chk')].filter(c => c.checked).map(c => c.value)));
+  const todas = a.cambios.map(c => c.fecha);
+  $('#aj-apply')?.addEventListener('click', () => decidir($('#aj-apply'), todas));
+  $$('#aj-pers-ops [data-aj]').forEach(x => x.addEventListener('click', () => decidir(x, x.dataset.aj === 'reducir' ? todas : [])));
   $('#aj-keep')?.addEventListener('click', () => decidir($('#aj-keep'), []));
 }
 // Confirmación del ajuste por exceso de carga: aplica al plan solo los días elegidos (ninguno = mantener el plan original).
@@ -959,6 +957,187 @@ async function confirmarAjuste(a, fechas) {
     return JSON.stringify(log, null, 1) + '\n';
   }, cambios.length ? 'ajuste de carga aplicado' : 'ajuste de carga rechazado');
 }
+// Botones de una propuesta de plan (análisis de sesión o revisión semanal): Aplicar · Mantener plan original · Personalizar plan.
+// «e» = la sesión o la referencia de la revisión ("semana-AAAA-MM-DD"). Nada se escribe en el plan sin pulsar.
+// «rehacer» = vuelve a pintar la capa con la propuesta nueva tras personalizar.
+function bindPropuesta(e, a, cerrar, rehacer) {
+  $('#im-apply')?.addEventListener('click', async () => {
+    const b = $('#im-apply'); b.disabled = true; b.textContent = 'Aplicando…';
+    try { await aplicarAjuste(e, a); toast('Plan actualizado ✓'); cerrar(); render(); }
+    catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Aplicar al plan'; }
+  });
+  $('#im-keep')?.addEventListener('click', async () => {
+    const b = $('#im-keep'); b.disabled = true;
+    try { await mantenerPlan(e); toast('Plan original mantenido'); cerrar(); render(); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  });
+  // Personalizar: según tus sensaciones eliges aumentar, mantener o reducir la carga y APEX rehace la propuesta.
+  $('#im-pers')?.addEventListener('click', () => { $('#im-pers-ops').hidden = !$('#im-pers-ops').hidden; });
+  $$('#im-pers-ops [data-pref]').forEach(btn => btn.addEventListener('click', async () => {
+    if (!cfg.gemini) return toast('Añade la clave de Gemini en Ajustes');
+    $$('#im-pers-ops [data-pref]').forEach(x => { x.disabled = true; });
+    const antes = btn.innerHTML; btn.innerHTML = '<i class="spinner"></i> Rehaciendo…';
+    try { await personalizarPropuesta(e, btn.dataset.pref); rehacer(); }
+    catch (err) { toast(err.message); btn.innerHTML = antes; $$('#im-pers-ops [data-pref]').forEach(x => { x.disabled = false; }); }
+  }));
+}
+const PREGUNTA_AJUSTE = '¿Te parece bien este ajuste o prefieres mantener el plan original / personalizar el plan?';
+const PREFS = {
+  aumentar: ['↑', 'Aumentar la carga', 'Me noto bien: aprieta un poco más'],
+  mantener: ['=', 'Mantener la carga', 'Misma carga, solo reordenar o ajustar ritmos'],
+  reducir: ['↓', 'Reducir la carga', 'Voy cargado: baja volumen o intensidad'],
+};
+function propuestaHTML(prop, motivo, aplicado, mantenido) {
+  return `<p class="im-mot">${esc(motivo)}</p>
+    ${prop.map(s => `<div class="im-item im-prop"><span class="im-day">${esc(s.dia)} ${new Date(s.fecha + 'T12:00:00Z').getUTCDate()}</span><span><b>${esc(s.sesion)}</b><br><small>${esc(s.detalle)}</small></span></div>`).join('')}
+    ${aplicado ? '<p class="im-ok">✓ Ajuste aplicado</p>'
+      : mantenido ? '<p class="im-mot">Plan original mantenido.</p>'
+      : `<p class="im-preg">${PREGUNTA_AJUSTE}</p>
+        <button class="im-btn" id="im-apply">Aplicar al plan</button>
+        <div class="im-links"><button class="im-link" id="im-keep">Mantener plan original</button><button class="im-link" id="im-pers">Personalizar plan</button></div>
+        <div class="pers-ops" id="im-pers-ops" hidden>${Object.entries(PREFS).map(([k, [s, t, d]]) =>
+          `<button class="pers-op ${k}" data-pref="${k}"><span class="pers-sym">${s}</span><span class="grow"><b>${t}</b><small>${d}</small></span></button>`).join('')}</div>`}`;
+}
+// Sesiones válidas de una respuesta de Gemini dentro del rango que se puede tocar.
+const sesionesValidas = (out, desde, hasta) => (out.ajuste?.necesario && Array.isArray(out.ajuste.sesiones) ? out.ajuste.sesiones : [])
+  .filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s.fecha) && s.fecha >= desde && s.fecha <= hasta && s.sesion).slice(0, 21);
+// Rehace la propuesta con tu preferencia y sustituye en analisis.md solo las líneas de la propuesta (el resto del análisis queda).
+async function personalizarPropuesta(e, pref) {
+  const { fecha: hoy } = ahora();
+  const base = typeof e === 'string'
+    ? promptSemana(RG.balanceSemana({ plan: planRows(), entrenos: csv('entrenos').rows, lunes: e.replace('semana-', '') }), hoy)
+    : { prompt: promptCoach(e), desde: addDays(hoy, 1), hasta: addDays(hoy, 21) };
+  const out = await geminiJSON(`${base.prompt}
+
+PERSONALIZACIÓN POR SENSACIONES: el atleta ha elegido «${PREFS[pref][1].toUpperCase()}» respecto a su plan actual. Rehaz la propuesta con esa preferencia ("necesario": true y sesiones concretas):
+- Aumentar: sube volumen o intensidad (máximo +10 % semanal sobre la última semana completa bien cumplida; sin subir el impacto articular: alarga Z2 o tirada, o bloques de umbral).
+- Mantener: la misma carga que el plan actual; solo reordena o ajusta ritmos si hace falta.
+- Reducir: baja un 20–30 % el volumen o quita intensidad.
+Si las notas muestran dolor o molestias y elige aumentar, NO aumentes: mantén la carga y explícalo en el motivo.`);
+  const ses = sesionesValidas(out, base.desde, base.hasta);
+  if (!ses.length) throw new Error('No he podido rehacer la propuesta: prueba otra vez');
+  const ref = refAn(e), lineas = [
+    `**Ajuste propuesto:** (${PREFS[pref][1].toLowerCase()}) ${limpio(out.ajuste.motivo || '')}`,
+    ...ses.map(s => `<!-- plan:${s.fecha}|${limpio(s.dia)}|${limpio(s.sesion)}|${limpio(s.detalle)} -->`),
+  ];
+  await modify('analisis', t => {
+    const i = t.indexOf(`<!-- ref:${ref} -->`);
+    if (i < 0) return t;
+    const ini = t.lastIndexOf('## ', i), finI = t.indexOf('\n## ', i), fin = finI < 0 ? t.length : finI;
+    const quedan = t.slice(ini, fin).replace(/\s+$/, '').split('\n')
+      .filter(l => !/^\*\*(Ajuste propuesto|Ajuste del plan):\*\*/.test(l) && !l.startsWith('<!-- plan:'));
+    return t.slice(0, ini) + [...quedan, ...lineas].join('\n') + '\n' + t.slice(fin);
+  }, `plan personalizado: ${pref} la carga`);
+}
+
+// ---------- Revisión semanal: al cerrar la semana o al completar sus 3 entrenos de running ----------
+// Compara lo previsto con lo hecho, lee las NOTAS (caso A/B) y pide a Gemini la propuesta para la semana siguiente.
+// Motivo externo + buenas sensaciones = no es fatiga: se reactiva o se redistribuye el volumen, no se descansa.
+const refSemana = lun => `semana-${lun}`;
+function revisionPendiente(hoy) {
+  const entr = csv('entrenos').rows, plan = planRows();
+  for (const lun of [lunes(addDays(hoy, -7)), lunes(hoy)]) {
+    if (!RG.revisionToca({ entrenos: entr, lunes: lun, hoy })) continue;
+    const b = RG.balanceSemana({ plan, entrenos: entr, lunes: lun });
+    if (!b.sesPrev) continue;
+    const a = analisisDe(refSemana(lun));
+    if (a && (a.includes('ajuste aplicado') || a.includes('plan original mantenido') || !propuestaDe(a).length)) continue;
+    return b;
+  }
+  return null;
+}
+function revisionHTML(hoy) {
+  const b = revisionPendiente(hoy);
+  if (!b) return '';
+  return `<button class="analysis-chip mid rev-chip" id="chip-rev">${ic('calendario')}
+    <span class="grow"><b>Revisión semanal · semana del ${ddmm(b.lunes)}</b><small>${kmTxt(b.kmHecho)} de ${kmTxt(b.kmPrev)} km · ${b.sesHechas}/${b.sesPrev} sesiones${b.caso !== 'normal' ? ` · caso ${b.caso}` : ''}</small></span><span class="bn-arrow">›</span></button>`;
+}
+function verRevision(ev, b) {
+  const ref = refSemana(b.lunes), a = analisisDe(ref), { fecha: hoy } = ahora();
+  const prop = a ? propuestaDe(a) : [];
+  const diag = a ? (a.match(/\*\*Diagnóstico:\*\* (.+)/) || [])[1] || '' : '';
+  const motivo = a ? (a.match(/\*\*Ajuste propuesto:\*\* (.+)/) || [])[1] || '' : '';
+  const cerrar = abrirCapa(ev, 'im-rev', `
+    <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
+    <div class="im-content">
+      <div class="im-hero"><span class="sym big">${ic('calendario')}</span>
+        <b class="im-km">${kmTxt(b.kmHecho)}<small>/ ${kmTxt(b.kmPrev)} km</small></b>
+        <span class="im-sub">Semana del ${ddmm(b.lunes)} al ${ddmm(b.domingo)} · ${b.sesHechas} de ${b.sesPrev} sesiones · ${Math.round(b.cumplimiento * 100)} %</span></div>
+      <section class="im-sec"><h4>${ic('nota')} Qué dicen tus notas</h4>
+        ${b.notas.length ? b.notas.map(n => `<div class="im-item">${ic('nota')}<span>${esc(n)}</span></div>`).join('') : '<p class="im-mot">Sin notas esta semana.</p>'}
+        <p class="im-diag">${b.caso === 'normal' ? '' : `Caso ${b.caso} · `}${esc(b.motivo)}</p>
+      </section>
+      <section class="im-sec plan"><h4>${ic('calendario')} Próxima semana</h4>
+        ${!a ? `<button class="im-btn" id="rev-go">${cfg.gemini ? 'Preparar propuesta' : 'Añade la clave de Gemini en Ajustes'}</button>`
+          : `${diag ? `<p class="im-diag">${esc(diag)}</p>` : ''}
+            ${prop.length ? propuestaHTML(prop, motivo, a.includes('ajuste aplicado'), a.includes('plan original mantenido'))
+              : '<p class="im-mot">El plan sigue igual: no hace falta ajustar nada.</p>'}`}
+      </section>
+    </div>`);
+  bindPropuesta(ref, a, cerrar, () => verRevision(null, b));
+  $('#rev-go')?.addEventListener('click', async () => {
+    if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
+    const btn = $('#rev-go'); btn.disabled = true; btn.innerHTML = '<i class="spinner"></i> Revisando la semana…';
+    try { await revisarSemana(b, hoy); verRevision(null, b); }
+    catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Preparar propuesta'; }
+  });
+}
+// Prompt de la revisión semanal y el rango de fechas que puede tocar (se reutiliza al personalizar).
+function promptSemana(b, hoy) {
+  const p = perfil(), ini = addDays(b.lunes, 7);
+  const hoyLibre = filasDe('entrenos', hoy).length ? addDays(hoy, 1) : hoy;
+  const desde = ini > hoyLibre ? ini : hoyLibre, hasta = addDays(ini, 13);
+  const fila = x => `${x.fecha} ${x.dia}: ${x.sesion} — ${x.detalle}`;
+  const hist = csv('entrenos').rows.filter(x => x.fecha >= addDays(hoy, -35)).map(x =>
+    `${x.fecha} ${x.tipo} ${x.distancia_km}km ${x.duracion_min}min ${x.ritmo_min_km}/km FC${x.fc_media || '?'} RPE${x.rpe || '?'} ${x.notas}`).join('\n');
+  const prompt = `Eres APEX, mi entrenador de running (media distancia, prevención de lesiones). Hoy es ${hoy}.
+Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}. Días: ${p.dias_entreno}. Molestias: ${p.molestias}.
+Zonas: rodajes Z2 con alerta de FC en 148–152 ppm. Sin consejos médicos.
+
+REVISIÓN SEMANAL (se hace al cerrar la semana o al completar sus 3 entrenos) de la semana ${b.lunes} a ${b.domingo}:
+- Previsto: ${b.sesPrev} sesiones de running, ${b.kmPrev} km. Hecho: ${b.sesHechas} sesiones, ${b.kmHecho} km (${Math.round(b.cumplimiento * 100)} %).
+- Notas de la semana: ${b.notas.join(' | ') || 'ninguna'}
+- Lectura automática de las notas: caso ${b.caso} (${b.motivo}).
+Plan previsto esa semana:
+${planRows().filter(x => x.fecha >= b.lunes && x.fecha <= b.domingo).map(fila).join('\n')}
+
+Historial 5 semanas:
+${hist}
+
+Fuerza y otras actividades de los últimos 7 días:
+${fzRows().filter(x => x.fecha >= addDays(hoy, -7)).map(x => `${x.fecha} ${x.rutina} ${x.duracion_min}min RPE${x.rpe || '?'} ${x.notas || ''}`).join('\n') || 'ninguna'}
+
+Plan actual de ${desde} a ${hasta} (lo que puedes ajustar):
+${planRows().filter(x => x.fecha >= desde && x.fecha <= hasta).map(fila).join('\n') || '(vacío)'}
+
+REGLAS OBLIGATORIAS:
+- Lee SIEMPRE las notas antes de reducir carga o intensidad.
+- Caso A (molestias, fatiga, pulso anormalmente alto en rodajes suaves; prioridad máxima con ${p.peso_kg} kg) → descarga o ajuste conservador.
+- Caso B (volumen incumplido por motivo externo: falta de tiempo, agenda, clima, con buenas sensaciones; o semana casi en blanco sin señales de sobrecarga) → NO es fatiga ni sobrecarga: NO propongas descanso ni descarga. Si la semana siguiente era de descarga, conviértela en carga normal/activación (también la fuerza: sin el −30 %). Redistribuye el volumen perdido en la siguiente sesión clave (tirada o calidad) y alarga progresivamente el rodaje Z2; cambia series cortas de velocidad por bloques de umbral de media; sin subir el impacto articular.
+- Tope: el volumen semanal de running no supera en más de un 10 % el de la última semana completa bien cumplida del historial.
+- Normal → progresión prudente; propón cambios solo si los datos lo justifican.
+- Mantén los días: martes rodaje, jueves calidad, domingo tirada; fuerza L/X/V. Fechas solo entre ${desde} y ${hasta}. Detalle listo para el Xiaomi Watch 2 (ritmos en min/km y alerta de FC).
+- Es una PROPUESTA: el atleta la confirma antes de aplicarla.
+Responde SOLO JSON:
+{"titulo":"frase corta","diagnostico":{"caso":"A|B|normal","texto":"máx 2 frases: qué pasó la semana y por qué descargas, mantienes o aprietas"},
+"ajuste":{"necesario":true,"motivo":"una frase","sesiones":[{"fecha":"AAAA-MM-DD","dia":"mar","sesion":"rodaje Z2","detalle":"..."}]}}`;
+  return { prompt, desde, hasta };
+}
+async function revisarSemana(b, hoy) {
+  const { prompt, desde, hasta } = promptSemana(b, hoy);
+  const out = await geminiJSON(prompt);
+  const ses = sesionesValidas(out, desde, hasta);
+  const caso = ['A', 'B'].includes(out.diagnostico?.caso) ? out.diagnostico.caso : b.caso;
+  const bloque = [
+    `## Revisión semana ${b.lunes} <!-- ref:${refSemana(b.lunes)} -->`,
+    `**Balance:** ${b.kmHecho}/${b.kmPrev} km · ${b.sesHechas}/${b.sesPrev} sesiones · ${limpio(out.titulo || '')}`,
+    `**Diagnóstico:** ${caso !== 'normal' ? `caso ${caso} · ` : ''}${limpio(out.diagnostico?.texto || b.motivo)}`,
+    ses.length ? `**Ajuste propuesto:** ${limpio(out.ajuste.motivo || '')}` : '**Ajuste del plan:** no necesario',
+    ...ses.map(s => `<!-- plan:${s.fecha}|${limpio(s.dia)}|${limpio(s.sesion)}|${limpio(s.detalle)} -->`),
+  ].join('\n');
+  await modify('analisis', t => t.replace(/\n*$/, '\n\n') + bloque + '\n', `revisión semana ${b.lunes}`);
+}
+
 // Test de carga antes de la tirada: tres notas 0–10; manda la peor. Se guarda en el plan y en el registro de ajustes.
 const PREGUNTAS_CARGA = [['piernas', 'Piernas cargadas o fatiga'], ['escalones', 'Molestia bajando escalones'], ['sentadilla', 'Molestia en sentadilla a una pierna']];
 function formTestCarga(p) {
@@ -1200,7 +1379,7 @@ function renderFuerza(hoy) {
     </div>`;
   bindSemana(hoy);
   $('#fz-logro')?.addEventListener('click', ev => verLogroFuerza(ev, lg, dVer));
-  $('#fz-prox')?.addEventListener('click', ev => abrirProximas(tarjetas(), prox.length, ev));
+  $('#fz-prox')?.addEventListener('click', ev => abrirProximas(tarjetas(), prox.length, ev, 0, 'prox-fz'));
   $('#btn-tabata').addEventListener('click', ev => porTiempo ? abrirTabata(ev, presetDesdeDetalle(sel.sesion, sel.detalle)) : abrirTabata(ev));
   $('#btn-otras').addEventListener('click', () => verOtras());
   $('#btn-rutinas').addEventListener('click', ev => verRutinas(ev));
@@ -1982,6 +2161,7 @@ Analiza si la sesión se hizo bien respecto a lo planificado (ritmo, FC/zona, vo
 REPROGRAMACIÓN (evaluación previa): antes de proponer cualquier cambio, analiza los últimos 7 días completos y sus NOTAS y clasifica:
 - Caso A · sobrecarga o molestias (fatiga acumulada, pulso anormalmente alto en rodajes suaves, dolor articular o muscular; prioridad máxima con ${p.peso_kg} kg) → descarga o ajuste conservador.
 - Caso B · semana en blanco o muy bajo volumen por agenda (0–1 entrenos o volumen muy inferior al previsto por tiempo, trabajo o clima, con buenas sensaciones) → NO descargar: reactivación con carga controlada (si la semana siguiente era de descarga, pásala a carga normal/activación; alarga progresivamente el rodaje Z2; cambia series cortas de velocidad por bloques de umbral de media, sin subir el impacto articular).
+- Sesión cortada o volumen incumplido: lee SIEMPRE las notas antes de reducir carga o intensidad. Si el motivo es externo (falta de tiempo, agenda, clima) y las sensaciones son buenas, NO lo trates como fatiga ni sobrecarga: mantén el plan o redistribuye el volumen perdido en la siguiente sesión clave (tirada o calidad), sin pasar de +10 % semanal.
 - Normal → solo ajusta si los datos lo justifican; si no, "necesario": false.
 Si ajustas: solo fechas posteriores a ${fecha}, máximo 3 semanas, mantén los días de entrenamiento (martes, jueves y domingo de running) y el estilo del detalle (ritmos en min/km y la alerta para el Xiaomi Watch 2). Es solo una PROPUESTA: el atleta la confirma antes de aplicarla.
 Estima también el tiempo de recuperación en horas como lo haría Mi Fitness (rodaje suave 12–24 · rodaje exigente 24–36 · series o tempo 36–48 · tirada larga o competición 48–72), según intensidad, FC, RPE y carga reciente.
@@ -2022,7 +2202,7 @@ function propuestaDe(a) {
 }
 // Regla de reprogramación: nada se escribe en el plan sin confirmación. «fechas» = días que el atleta deja marcados.
 async function mantenerPlan(e) {
-  await modify('analisis', t => t.replace(`<!-- ref:${refDe(e)} -->`, `<!-- ref:${refDe(e)} --> ✖️ plan original mantenido`), 'plan original mantenido');
+  await modify('analisis', t => t.replace(`<!-- ref:${refAn(e)} -->`, `<!-- ref:${refAn(e)} --> ✖️ plan original mantenido`), 'plan original mantenido');
 }
 async function aplicarAjuste(e, a, fechas) {
   const nuevas = propuestaDe(a).filter(s => !fechas || fechas.includes(s.fecha)), motivo = (a.match(/\*\*Ajuste propuesto:\*\* (.+)/) || [])[1] || '';
@@ -2040,8 +2220,8 @@ async function aplicarAjuste(e, a, fechas) {
     const iTitulo = resto.findIndex(l => l.startsWith('# '));
     resto.splice(iTitulo + 1, 0, `Último ajuste (${fecha}): ${motivo}`);
     return resto.join('\n');
-  }, `ajuste del plan tras ${e.tipo} del ${e.fecha}`);
-  await modify('analisis', t => t.replace(`<!-- ref:${refDe(e)} -->`, `<!-- ref:${refDe(e)} --> ✔️ ajuste aplicado`), 'ajuste aplicado');
+  }, typeof e === 'string' ? `ajuste del plan tras la revisión ${e}` : `ajuste del plan tras ${e.tipo} del ${e.fecha}`);
+  await modify('analisis', t => t.replace(`<!-- ref:${refAn(e)} -->`, `<!-- ref:${refAn(e)} --> ✔️ ajuste aplicado`), 'ajuste aplicado');
 }
 
 // ---------- Inmersión: análisis a pantalla completa sobre negro ----------
@@ -2082,9 +2262,9 @@ function abrirCapa(ev, clase, html) {
 }
 
 // Próximas sesiones a pantalla completa: solo la noria.
-function abrirProximas(tarjetasHTML, n, ev, inicio = 0) {
+function abrirProximas(tarjetasHTML, n, ev, inicio = 0, tono = '') {
   ruedaIdx = inicio; ruedaN = n;
-  abrirCapa(ev, 'im-prox', `
+  abrirCapa(ev, `im-prox ${tono}`.trim(), `
     <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
     <div class="prox-wrap">
       <div class="rueda" id="rueda">${tarjetasHTML}
@@ -2251,13 +2431,7 @@ function inmersion(e, ev) {
         ${mej.length ? `<section class="im-sec mej"><h4>${ic('diana')} A mejorar</h4>${mej.map(p => `<div class="im-item">${ic('diana')}<span>${esc(p)}</span></div>`).join('')}</section>` : ''}
         <section class="im-sec plan"><h4>${ic('calendario')} Plan</h4>
           ${diag ? `<p class="im-diag">${esc(diag)}</p>` : ''}
-          ${prop.length ? `<p class="im-mot">${esc(motivo)}</p>
-            ${prop.map(s => `<label class="im-item im-prop"><span class="im-day">${esc(s.dia)} ${new Date(s.fecha + 'T12:00:00Z').getUTCDate()}</span><span><b>${esc(s.sesion)}</b><br><small>${esc(s.detalle)}</small></span>${aplicado || mantenido ? '' : `<input type="checkbox" class="im-chk" value="${s.fecha}" checked hidden>`}</label>`).join('')}
-            ${aplicado ? '<p class="im-ok">✓ Ajuste aplicado</p>'
-              : mantenido ? '<p class="im-mot">Plan original mantenido.</p>'
-              : `<p class="im-preg">¿Te parece bien este ajuste o prefieres mantener el plan original / modificar algún día?</p>
-                <button class="im-btn" id="im-apply">Aplicar al plan</button>
-                <div class="im-links"><button class="im-link" id="im-keep">Mantener plan original</button><button class="im-link" id="im-mod">Modificar algún día</button></div>`}`
+          ${prop.length ? propuestaHTML(prop, motivo, aplicado, mantenido)
           : '<p class="im-mot">El plan sigue igual: no hace falta ajustar nada.</p>'}
         </section>`
       : `<button class="im-btn" id="im-go">${cfg.gemini ? 'Analizar este entreno' : 'Añade la clave de Gemini en Ajustes'}</button>`}
@@ -2287,27 +2461,7 @@ function inmersion(e, ev) {
     try { await separarSesion(e); cerrar(); setTimeout(() => { render(); }, 600); }
     catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Revisar las actividades de este día'; }
   });
-  $('#im-apply')?.addEventListener('click', async () => {
-    const b = $('#im-apply'); b.disabled = true; b.textContent = 'Aplicando…';
-    const chk = [...document.querySelectorAll('#inmersion .im-chk')];
-    const fechas = chk.filter(c => c.checked).map(c => c.value);
-    try {
-      if (!fechas.length) { await mantenerPlan(e); toast('Plan original mantenido'); }
-      else { await aplicarAjuste(e, a, fechas.length === chk.length ? null : fechas); toast('Plan actualizado ✓'); }
-      cerrar(); render();
-    } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Aplicar al plan'; }
-  });
-  $('#im-keep')?.addEventListener('click', async () => {
-    const b = $('#im-keep'); b.disabled = true;
-    try { await mantenerPlan(e); toast('Plan original mantenido'); cerrar(); render(); }
-    catch (err) { toast(err.message); b.disabled = false; }
-  });
-  // Modificar: aparecen casillas para quitar los días que no quieres cambiar; se aplica solo lo marcado.
-  $('#im-mod')?.addEventListener('click', () => {
-    document.querySelectorAll('#inmersion .im-chk').forEach(c => { c.hidden = false; });
-    $('#im-mod').remove();
-    $('#im-apply').textContent = 'Aplicar los días marcados';
-  });
+  bindPropuesta(e, a, cerrar, () => inmersion(e));
   $('#im-go')?.addEventListener('click', async () => {
     if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
     const b = $('#im-go'); b.disabled = true; b.innerHTML = '<i class="spinner"></i> Analizando…';
