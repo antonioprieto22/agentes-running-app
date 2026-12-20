@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.32.0';
+const VERSION = '2.33.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -37,6 +37,7 @@ const ICO = {
   medalla: L('<circle cx="12" cy="15" r="5"/><path d="M8.5 3.5 11 10M15.5 3.5 13 10M7 3.5h3.5M13.5 3.5H17"/>'),
   pesa: L('<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>'),
   meta: L('<path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/>'),
+  mapa: L('<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/>'),
   llave: L('<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l2 2M14 9l2 2"/>'),
   aviso: L('<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5h.01"/>'),
   ok: L('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/>'),
@@ -830,6 +831,7 @@ function renderRun(hoy, dir) {
       ${ruedaN > 1 ? `<div class="rueda-dots">${pend.map((_, i) => `<i data-d="${i}"></i>`).join('')}</div>` : ''}
     </div>
     ${ruedaN > 1 ? '<p class="rueda-hint">Desliza ↑↓ para ver más sesiones</p>' : ''}`}
+    ${rutaHTML()}
     <div class="card vol">
       <div class="vol-head"><span>Esta semana</span><span class="pill soft">ACWR ${r.acwr ?? '—'}${r.fiable ? '' : '*'}</span></div>
       <div class="vol-num"><b>${semAct.km}</b><span>/ ${semPlan || '—'} km</span></div>
@@ -844,6 +846,7 @@ function renderRun(hoy, dir) {
     const i = +c.dataset.i;
     if (i !== ruedaIdx) { ruedaIdx = i; colocarRueda(); } else c.classList.toggle('flipped');
   }));
+  $('#btn-ruta')?.addEventListener('click', abrirRuta);
   $('#btn-prox')?.addEventListener('click', ev => abrirProximas(pend.map(tarjeta).join(''), pend.length, ev));
   bindAjuste(hoy);
   $('#chip-rev')?.addEventListener('click', ev => { const b = revisionPendiente(hoy); if (b) verRevision(ev, b); });
@@ -864,6 +867,153 @@ function renderRun(hoy, dir) {
     fallidos.delete(refDe(ultima)); renderRun(hoy); analizarAuto(ultima);
   });
   if (ultima && !aUlt && !fallo && cfg.gemini) analizarAuto(ultima);
+}
+
+// ---------- Crear ruta: recorrido circular desde donde estés con los km del día, para correrlo con Google Maps ----------
+// Las rutas a pie salen del servidor público de OpenStreetMap (OSRM, perfil a pie, sin clave). Cada alternativa es un lazo:
+// puntos sobre un círculo que pasa por la salida, en una dirección distinta; el radio se corrige hasta clavar los km.
+// Google Maps recibe 8 puntos de paso tomados del propio recorrido y guía por voz (y en el reloj Wear OS) con la pantalla apagada.
+const RUTA_SRV = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
+const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
+let leafletP = null;
+const cargarLeaflet = () => leafletP ??= new Promise((ok, ko) => {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = LEAFLET + 'leaflet.css'; document.head.appendChild(css);
+  const s = document.createElement('script'); s.src = LEAFLET + 'leaflet.js';
+  s.onload = () => ok(window.L); s.onerror = () => { leafletP = null; ko(new Error('No he podido cargar el mapa: revisa la conexión')); };
+  document.head.appendChild(s);
+});
+const desplaza = ([la, ln], km, grados) => {
+  const a = (grados * Math.PI) / 180;
+  return [la + (km / 111.32) * Math.cos(a), ln + (km / (111.32 * Math.cos((la * Math.PI) / 180))) * Math.sin(a)];
+};
+const distKm = ([a, b], [c, d]) => {
+  const R = 6371, r = Math.PI / 180, x = Math.sin(((c - a) * r) / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+};
+// El servidor público limita la frecuencia: peticiones en serie y, si responde 429, reintento con espera creciente.
+async function rutaOSRM(pts, intento = 0) {
+  const url = RUTA_SRV + pts.map(([la, ln]) => `${ln.toFixed(6)},${la.toFixed(6)}`).join(';') + '?overview=full&geometries=geojson&continue_straight=true';
+  const r = await fetch(url).catch(() => { throw new Error('Sin conexión con el servidor de rutas'); });
+  if (r.status === 429 && intento < 4) { await dormir(1200 * (intento + 1)); return rutaOSRM(pts, intento + 1); }
+  if (!r.ok) throw new Error(r.status === 429 ? 'El servidor de rutas está saturado: prueba en un minuto' : 'El servidor de rutas no responde');
+  const j = await r.json();
+  if (j.code !== 'Ok' || !j.routes?.length) throw new Error('No encuentro calles para correr por aquí');
+  return { km: j.routes[0].distance / 1000, coords: j.routes[0].geometry.coordinates.map(([ln, la]) => [la, ln]) };
+}
+// Un lazo de «objetivo» km hacia «rumbo»: hasta 4 intentos ajustando el radio; se queda con el más cercano.
+async function lazo(origen, objetivo, rumbo, n) {
+  let radio = objetivo / (2 * Math.PI * 1.3), mejor = null;
+  for (let i = 0; i < 4; i++) {
+    const centro = desplaza(origen, radio, rumbo);
+    const pts = Array.from({ length: n }, (_, k) => desplaza(centro, radio, rumbo + 180 + ((k + 1) * 360) / (n + 1)));
+    const r = await rutaOSRM([origen, ...pts, origen]);
+    if (!mejor || Math.abs(r.km - objetivo) < Math.abs(mejor.km - objetivo)) mejor = r;
+    if (Math.abs(r.km - objetivo) / objetivo < 0.03) break;
+    radio *= Math.min(2, Math.max(0.5, objetivo / r.km));
+  }
+  return mejor;
+}
+// 8 puntos de paso repartidos por distancia a lo largo del recorrido (Google Maps los une por el mismo camino).
+function puntosDePaso(coords, n = 8) {
+  const acum = [0];
+  for (let i = 1; i < coords.length; i++) acum.push(acum[i - 1] + distKm(coords[i - 1], coords[i]));
+  const total = acum.at(-1), out = [];
+  for (let k = 1; k <= n; k++) {
+    const obj = (total * k) / (n + 1), i = acum.findIndex(d => d >= obj);
+    out.push(coords[Math.max(0, i)]);
+  }
+  return out;
+}
+const enlaceMaps = (origen, coords) => {
+  const p = ([la, ln]) => `${la.toFixed(6)},${ln.toFixed(6)}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${p(origen)}&destination=${p(origen)}&waypoints=${puntosDePaso(coords).map(p).join('%7C')}&travelmode=walking`;
+};
+// Km del día según el plan (misma estimación que el resto de la app); ritmo suave reciente para pasar minutos a km.
+function rutaDelDia() {
+  const { fecha } = ahora(), p = planRows().find(x => x.fecha === fecha && esSesion(x));
+  return p ? { km: kmPlan(p), sesion: p.sesion } : null;
+}
+function ritmoSuave() {
+  const rs = csv('entrenos').rows.filter(e => /rodaje|tirada/.test(e.tipo) && num(e.distancia_km) && num(e.duracion_min)).slice(-6);
+  const v = rs.map(e => num(e.duracion_min) / num(e.distancia_km)).sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : 7;
+}
+const posicion = () => new Promise((ok, ko) => {
+  if (!navigator.geolocation) return ko(new Error('Este móvil no da la ubicación'));
+  navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]),
+    () => ko(new Error('Activa la ubicación para diseñar la ruta desde donde estás')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+});
+function rutaHTML() {
+  const d = rutaDelDia();
+  return `<button class="btn-negro" id="btn-ruta"><span class="bn-sym">${ICO.mapa}</span>
+    <span class="grow"><b>Crear ruta</b><small>${d ? `Hoy: ${kmTxt(d.km)} km · ${esc(d.sesion)}` : 'Recorrido circular desde donde estés'}</small></span><span class="bn-arrow">›</span></button>`;
+}
+let rutaSt = null;   // { origen, rutas, sel, mapa, capas, giro }
+function abrirRuta() {
+  $('#sheet').hidden = false; navPush();
+  const d = rutaDelDia(), ult = num(localStorage.getItem('rutaKm')) || 6;
+  rutaSt = { origen: null, rutas: [], sel: 0, mapa: null, capas: [], giro: Math.floor(Math.random() * 360), modo: 'km' };
+  $('#sheet-title').textContent = 'Crear ruta';
+  $('#sheet-body').innerHTML = `<div class="stack ruta">
+    ${d ? `<p class="muted">Hoy toca <b>${esc(d.sesion)}</b>: ${kmTxt(d.km)} km.</p>` : ''}
+    <div class="ruta-ent"><div class="chips"><button class="chip on" data-rm="km">km</button><button class="chip" data-rm="min">min</button></div>
+      <input id="ruta-v" type="number" inputmode="decimal" step="0.5" min="1" value="${d?.km || ult}"><button class="btn primary" id="ruta-go">Diseñar</button></div>
+    <div id="ruta-mapa" class="ruta-mapa"></div>
+    <div id="ruta-alt" class="ruta-alt"></div>
+    <p class="muted ruta-nota">Toca el mapa para cambiar la salida. En Google Maps pulsa «Iniciar»: te guía por voz y en el reloj con la pantalla apagada.</p>
+    <a class="btn primary ruta-maps" id="ruta-maps" target="_blank" rel="noopener" hidden>${ICO.mapa} Correr con Google Maps</a>
+    <button class="btn" id="ruta-otra" hidden>Otras rutas</button></div>`;
+  $$('[data-rm]').forEach(b => b.addEventListener('click', () => {
+    const v = num($('#ruta-v').value), ritmo = ritmoSuave();
+    if (b.dataset.rm === rutaSt.modo) return;
+    rutaSt.modo = b.dataset.rm;
+    $$('[data-rm]').forEach(x => x.classList.toggle('on', x === b));
+    $('#ruta-v').value = rutaSt.modo === 'min' ? Math.round(v * ritmo) : r1(v / ritmo);
+    $('#ruta-v').step = rutaSt.modo === 'min' ? 5 : 0.5;
+  }));
+  $('#ruta-go').addEventListener('click', () => disenarRutas());
+  $('#ruta-otra').addEventListener('click', () => { rutaSt.giro += 47; disenarRutas(); });
+  disenarRutas();
+}
+async function disenarRutas() {
+  const v = num($('#ruta-v').value), km = rutaSt.modo === 'min' ? v / ritmoSuave() : v;
+  if (km < 1 || km > 45) return toast('Indica entre 1 y 45 km');
+  localStorage.setItem('rutaKm', r1(km));
+  const ca = cargaApex('run', 'Diseñando', { sub: `Buscando rutas de ${kmTxt(r1(km))} km…` });
+  try {
+    const [LF, origen] = await Promise.all([cargarLeaflet(), rutaSt.origen || posicion()]);
+    rutaSt.origen = origen;
+    // Tres direcciones distintas (y lazos de 3 o 4 puntos) para que las alternativas no se parezcan.
+    const rs = [];
+    for (const [i, a] of [0, 120, 240].entries()) {
+      rs.push(await lazo(origen, km, rutaSt.giro + a, i === 1 ? 4 : 3).then(value => ({ value }), reason => ({ reason })));
+      ca.sub(`Ruta ${i + 1} de 3 lista…`);
+    }
+    rutaSt.rutas = rs.filter(x => x.value).map(x => x.value).sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km));
+    if (!rutaSt.rutas.length) throw rs[0].reason;
+    rutaSt.sel = 0; rutaSt.km = km;
+    await ca.fin(true, 'Listo');
+    pintarRutas(LF);
+  } catch (e) { ca.fin(false); toast(e.message); }
+}
+function pintarRutas(LF) {
+  const st = rutaSt, cont = $('#ruta-mapa');
+  if (!cont) return;
+  if (!st.mapa) {
+    st.mapa = LF.map(cont, { zoomControl: false, attributionControl: true });
+    LF.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(st.mapa);
+    st.mapa.on('click', ev => { st.origen = [ev.latlng.lat, ev.latlng.lng]; disenarRutas(); });
+  }
+  st.capas.forEach(c => c.remove()); st.capas = [];
+  st.rutas.forEach((r, i) => { if (i !== st.sel) st.capas.push(LF.polyline(r.coords, { color: '#8f8a86', weight: 3, opacity: 0.55 }).addTo(st.mapa).on('click', () => { st.sel = i; pintarRutas(LF); })); });
+  const r = st.rutas[st.sel];
+  st.capas.push(LF.polyline(r.coords, { color: '#ff8a3d', weight: 10, opacity: 0.3 }).addTo(st.mapa));
+  st.capas.push(LF.polyline(r.coords, { color: '#fc4c02', weight: 4.5 }).addTo(st.mapa));
+  st.capas.push(LF.circleMarker(st.origen, { radius: 7, color: '#fff', weight: 3, fillColor: '#fc4c02', fillOpacity: 1 }).addTo(st.mapa).bindTooltip('Salida y llegada'));
+  setTimeout(() => { st.mapa.invalidateSize(); st.mapa.fitBounds(LF.polyline(r.coords).getBounds(), { padding: [18, 18] }); }, 60);
+  $('#ruta-alt').innerHTML = st.rutas.map((x, i) => `<button class="ruta-op ${i === st.sel ? 'on' : ''}" data-ri="${i}"><b>${kmTxt(r1(x.km))} km</b><small>Ruta ${i + 1}</small></button>`).join('');
+  $$('[data-ri]').forEach(b => b.addEventListener('click', () => { st.sel = +b.dataset.ri; pintarRutas(LF); }));
+  $('#ruta-maps').href = enlaceMaps(st.origen, r.coords); $('#ruta-maps').hidden = false; $('#ruta-otra').hidden = false;
 }
 
 // ---------- Exceso de carga por actividad externa (el sync de Strava lo propone; aquí se confirma y se hace el test de carga) ----------
