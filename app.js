@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.33.0';
+const VERSION = '2.33.2';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -877,9 +877,10 @@ const RUTA_SRV = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
 const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
 let leafletP = null;
 const cargarLeaflet = () => leafletP ??= new Promise((ok, ko) => {
-  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = LEAFLET + 'leaflet.css'; document.head.appendChild(css);
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = LEAFLET + 'leaflet.css';
+  const cssOk = new Promise(r => { css.onload = r; css.onerror = r; }); document.head.appendChild(css);
   const s = document.createElement('script'); s.src = LEAFLET + 'leaflet.js';
-  s.onload = () => ok(window.L); s.onerror = () => { leafletP = null; ko(new Error('No he podido cargar el mapa: revisa la conexión')); };
+  s.onload = () => cssOk.then(() => ok(window.L)); s.onerror = () => { leafletP = null; ko(new Error('No he podido cargar el mapa: revisa la conexión')); };
   document.head.appendChild(s);
 });
 const desplaza = ([la, ln], km, grados) => {
@@ -890,26 +891,47 @@ const distKm = ([a, b], [c, d]) => {
   const R = 6371, r = Math.PI / 180, x = Math.sin(((c - a) * r) / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(((d - b) * r) / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));
 };
+// Quita los tramos de ida y vuelta (calles sin salida en las que un punto del lazo obliga a entrar y salir por el mismo sitio):
+// al volver sobre el punto anterior se deshace el último paso; así «A B C D C B A E» queda en «A E».
+function sinEspolones(cs) {
+  const out = [];
+  for (const p of cs) {
+    if (out.length >= 2 && distKm(p, out[out.length - 2]) < 0.012) { out.pop(); continue; }
+    if (out.length && distKm(p, out[out.length - 1]) < 0.002) continue;
+    out.push(p);
+  }
+  return out;
+}
 // El servidor público limita la frecuencia: peticiones en serie y, si responde 429, reintento con espera creciente.
 async function rutaOSRM(pts, intento = 0) {
-  const url = RUTA_SRV + pts.map(([la, ln]) => `${ln.toFixed(6)},${la.toFixed(6)}`).join(';') + '?overview=full&geometries=geojson&continue_straight=true';
+  const url = RUTA_SRV + pts.map(([la, ln]) => `${ln.toFixed(6)},${la.toFixed(6)}`).join(';') + '?overview=full&geometries=geojson&continue_straight=true&steps=true';
   const r = await fetch(url).catch(() => { throw new Error('Sin conexión con el servidor de rutas'); });
   if (r.status === 429 && intento < 4) { await dormir(1200 * (intento + 1)); return rutaOSRM(pts, intento + 1); }
   if (!r.ok) throw new Error(r.status === 429 ? 'El servidor de rutas está saturado: prueba en un minuto' : 'El servidor de rutas no responde');
   const j = await r.json();
   if (j.code !== 'Ok' || !j.routes?.length) throw new Error('No encuentro calles para correr por aquí');
-  return { km: j.routes[0].distance / 1000, coords: j.routes[0].geometry.coordinates.map(([ln, la]) => [la, ln]) };
+  const coords = sinEspolones(j.routes[0].geometry.coordinates.map(([ln, la]) => [la, ln]));
+  const porCalle = {};
+  for (const leg of j.routes[0].legs || []) for (const st of leg.steps || []) if (st.name) porCalle[st.name] = (porCalle[st.name] || 0) + st.distance;
+  const calles = Object.entries(porCalle).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => n);
+  return { km: coords.reduce((t, c, i) => (i ? t + distKm(coords[i - 1], c) : 0), 0), coords, calles };
 }
-// Un lazo de «objetivo» km hacia «rumbo»: hasta 4 intentos ajustando el radio; se queda con el más cercano.
+// Un lazo de «objetivo» km hacia «rumbo». La ruta que se enseña es la que pasa por los 8 puntos de paso que recibe Google Maps
+// (así el mapa y los km coinciden con lo que guiará Google); el radio se corrige hasta quedar a ±3 % y se queda la más cercana.
 async function lazo(origen, objetivo, rumbo, n) {
-  let radio = objetivo / (2 * Math.PI * 1.3), mejor = null;
-  for (let i = 0; i < 4; i++) {
+  let radio = objetivo / (2 * Math.PI * 1.3), mejor = null, corto = null, largo = null;   // corto/largo: [radio, km] a cada lado
+  for (let i = 0; i < 6; i++) {
     const centro = desplaza(origen, radio, rumbo);
     const pts = Array.from({ length: n }, (_, k) => desplaza(centro, radio, rumbo + 180 + ((k + 1) * 360) / (n + 1)));
-    const r = await rutaOSRM([origen, ...pts, origen]);
+    const base = await rutaOSRM([origen, ...pts, origen]);
+    const wp = puntosDePaso(base.coords), r = await rutaOSRM([origen, ...wp, origen]);
+    r.wp = wp;
     if (!mejor || Math.abs(r.km - objetivo) < Math.abs(mejor.km - objetivo)) mejor = r;
     if (Math.abs(r.km - objetivo) / objetivo < 0.03) break;
-    radio *= Math.min(2, Math.max(0.5, objetivo / r.km));
+    if (r.km < objetivo) corto = [radio, r.km]; else largo = [radio, r.km];
+    // Con un intento por cada lado se interpola entre ambos; si no, se escala en proporción.
+    radio = corto && largo ? corto[0] + ((objetivo - corto[1]) * (largo[0] - corto[0])) / (largo[1] - corto[1])
+      : radio * Math.min(2, Math.max(0.5, objetivo / r.km));
   }
   return mejor;
 }
@@ -924,9 +946,9 @@ function puntosDePaso(coords, n = 8) {
   }
   return out;
 }
-const enlaceMaps = (origen, coords) => {
+const enlaceMaps = (origen, ruta) => {
   const p = ([la, ln]) => `${la.toFixed(6)},${ln.toFixed(6)}`;
-  return `https://www.google.com/maps/dir/?api=1&origin=${p(origen)}&destination=${p(origen)}&waypoints=${puntosDePaso(coords).map(p).join('%7C')}&travelmode=walking`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${p(origen)}&destination=${p(origen)}&waypoints=${ruta.wp.map(p).join('%7C')}&travelmode=walking`;
 };
 // Km del día según el plan (misma estimación que el resto de la app); ritmo suave reciente para pasar minutos a km.
 function rutaDelDia() {
@@ -984,13 +1006,17 @@ async function disenarRutas() {
     const [LF, origen] = await Promise.all([cargarLeaflet(), rutaSt.origen || posicion()]);
     rutaSt.origen = origen;
     // Tres direcciones distintas (y lazos de 3 o 4 puntos) para que las alternativas no se parezcan.
-    const rs = [];
-    for (const [i, a] of [0, 120, 240].entries()) {
-      rs.push(await lazo(origen, km, rutaSt.giro + a, i === 1 ? 4 : 3).then(value => ({ value }), reason => ({ reason })));
-      ca.sub(`Ruta ${i + 1} de 3 lista…`);
+    // Hasta 3 rutas a ±5 % de los km: se prueban direcciones alternas (0°, 120°, 240°, luego las intermedias) y se descartan las que se desvían.
+    const rs = [], buenas = () => rs.filter(x => x.value && Math.abs(x.value.km - km) / km <= 0.05).length;
+    for (const [i, a] of [0, 120, 240, 60, 180, 300].entries()) {
+      if (buenas() >= 3) break;
+      rs.push(await lazo(origen, km, rutaSt.giro + a, i % 2 ? 4 : 3).then(value => ({ value }), reason => ({ reason })));
+      ca.sub(`Ruta ${Math.min(3, buenas())} de 3 lista…`);
     }
-    rutaSt.rutas = rs.filter(x => x.value).map(x => x.value).sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km));
+    const ok = rs.filter(x => x.value && Math.abs(x.value.km - km) / km <= 0.05);
+    rutaSt.rutas = (ok.length ? ok : rs.filter(x => x.value)).map(x => x.value).sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km));
     if (!rutaSt.rutas.length) throw rs[0].reason;
+    rutaSt.rutas = rutaSt.rutas.slice(0, 3);
     rutaSt.sel = 0; rutaSt.km = km;
     await ca.fin(true, 'Listo');
     pintarRutas(LF);
@@ -1007,13 +1033,16 @@ function pintarRutas(LF) {
   st.capas.forEach(c => c.remove()); st.capas = [];
   st.rutas.forEach((r, i) => { if (i !== st.sel) st.capas.push(LF.polyline(r.coords, { color: '#8f8a86', weight: 3, opacity: 0.55 }).addTo(st.mapa).on('click', () => { st.sel = i; pintarRutas(LF); })); });
   const r = st.rutas[st.sel];
-  st.capas.push(LF.polyline(r.coords, { color: '#ff8a3d', weight: 10, opacity: 0.3 }).addTo(st.mapa));
-  st.capas.push(LF.polyline(r.coords, { color: '#fc4c02', weight: 4.5 }).addTo(st.mapa));
+  // Ruta elegida en naranja sobre el mapa: halo, borde blanco y trazo naranja (se ve bien encima de cualquier calle).
+  st.capas.push(LF.polyline(r.coords, { color: '#ff8a3d', weight: 14, opacity: 0.28 }).addTo(st.mapa));
+  st.capas.push(LF.polyline(r.coords, { color: '#fff', weight: 8, opacity: 0.95 }).addTo(st.mapa));
+  st.capas.push(LF.polyline(r.coords, { color: '#fc4c02', weight: 5 }).addTo(st.mapa));
   st.capas.push(LF.circleMarker(st.origen, { radius: 7, color: '#fff', weight: 3, fillColor: '#fc4c02', fillOpacity: 1 }).addTo(st.mapa).bindTooltip('Salida y llegada'));
   setTimeout(() => { st.mapa.invalidateSize(); st.mapa.fitBounds(LF.polyline(r.coords).getBounds(), { padding: [18, 18] }); }, 60);
-  $('#ruta-alt').innerHTML = st.rutas.map((x, i) => `<button class="ruta-op ${i === st.sel ? 'on' : ''}" data-ri="${i}"><b>${kmTxt(r1(x.km))} km</b><small>Ruta ${i + 1}</small></button>`).join('');
+  $('#ruta-alt').innerHTML = st.rutas.map((x, i) => `<button class="ruta-op ${i === st.sel ? 'on' : ''}" data-ri="${i}"><b>${kmTxt(r1(x.km))} km</b><small>Ruta ${i + 1}</small></button>`).join('')
+    + (r.calles?.length ? `<p class="ruta-calles">Por: ${r.calles.map(esc).join(' · ')}</p>` : '');
   $$('[data-ri]').forEach(b => b.addEventListener('click', () => { st.sel = +b.dataset.ri; pintarRutas(LF); }));
-  $('#ruta-maps').href = enlaceMaps(st.origen, r.coords); $('#ruta-maps').hidden = false; $('#ruta-otra').hidden = false;
+  $('#ruta-maps').href = enlaceMaps(st.origen, r); $('#ruta-maps').hidden = false; $('#ruta-otra').hidden = false;
 }
 
 // ---------- Exceso de carga por actividad externa (el sync de Strava lo propone; aquí se confirma y se hace el test de carga) ----------

@@ -1144,11 +1144,14 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .ruta-ent input { min-width: 0; }
 .ruta-mapa { height: min(46dvh, 340px); border-radius: var(--r-lg); overflow: hidden; background: var(--soft); border: 1px solid var(--line); z-index: 0; }
 .ruta-mapa:empty::after { content: 'Buscando tu ubicación…'; display: grid; place-items: center; height: 100%; color: var(--muted); font-size: 13px; }
-@media (prefers-color-scheme: dark) { .ruta-mapa .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
-.ruta-alt { display: flex; gap: 8px; }
+.ruta-alt { display: flex; flex-wrap: wrap; gap: 8px; }
+.ruta-calles { flex-basis: 100%; margin: 2px 0 0; font-size: 12.5px; color: var(--text); line-height: 1.35; }
 .ruta-op { flex: 1; display: grid; gap: 2px; padding: 9px 10px; border-radius: var(--r-md); border: 1.5px solid var(--line); background: var(--card); text-align: center; }
 .ruta-op b { font-size: 16px; } .ruta-op small { color: var(--muted); font-size: 11.5px; }
 .ruta-op.on { border-color: #fc4c02; box-shadow: 0 0 10px var(--r-glow); } .ruta-op.on b { color: #fc4c02; }
 .ruta-maps { display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
 .ruta-maps .li { width: 18px; height: 18px; }
 .ruta-nota { font-size: 12px; }
+/* La regla general «svg { width: 22px }» de los iconos encogía la capa de Leaflet donde se dibuja la ruta: aquí manda Leaflet */
+.ruta-mapa svg { width: auto; height: auto; max-width: none; fill: initial; stroke: initial; }
+.ruta-mapa .leaflet-control-attribution { font-size: 10px; }
