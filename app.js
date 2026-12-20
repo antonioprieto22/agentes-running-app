@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.31.1';
+const VERSION = '2.32.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -289,6 +289,9 @@ function render() {
     const marca = (p.objetivo_carrera.match(/~\s*([\dh:']+)/) || [])[1];
     const dias = /^\d{4}/.test(p.fecha_objetivo || '') ? diasEntre(fecha, p.fecha_objetivo) : null;
     g.innerHTML = `${ICO.meta}<span>${esc(lugar)}${marca ? ' · ' + esc(marca) : ''}${dias != null ? ' · ' + dias + ' días' : ''}</span>`;
+    // Carrera intermedia (perfil: carrera_previa + fecha_previa): se añade al contador hasta que pase.
+    const dp = /^\d{4}/.test(p.fecha_previa || '') && p.carrera_previa ? diasEntre(fecha, p.fecha_previa) : null;
+    if (dp != null && dp >= 0) g.innerHTML += `<span class="goal-previa">${esc((p.carrera_previa.match(/^(\d+K)/i) || [])[1] || 'Carrera')} ${esc((p.carrera_previa.match(/\(([^)]+)\)/) || [])[1] || '')} · ${dp ? dp + ' días' : 'hoy'}</span>`;
   }
   if (seccion === 'nutri') renderNutri(fecha);
   if (seccion === 'run') renderRun(fecha);
@@ -1091,7 +1094,7 @@ function promptSemana(b, hoy) {
   const hist = csv('entrenos').rows.filter(x => x.fecha >= addDays(hoy, -35)).map(x =>
     `${x.fecha} ${x.tipo} ${x.distancia_km}km ${x.duracion_min}min ${x.ritmo_min_km}/km FC${x.fc_media || '?'} RPE${x.rpe || '?'} ${x.notas}`).join('\n');
   const prompt = `Eres APEX, mi entrenador de running (media distancia, prevención de lesiones). Hoy es ${hoy}.
-Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}. Días: ${p.dias_entreno}. Molestias: ${p.molestias}.
+Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}.${p.carrera_previa && p.fecha_previa >= ahora().fecha ? ` Carrera intermedia: ${p.carrera_previa} el ${p.fecha_previa}.` : ""} Días: ${p.dias_entreno}. Molestias: ${p.molestias}.
 Zonas: rodajes Z2 con alerta de FC en 148–152 ppm. Sin consejos médicos.
 
 REVISIÓN SEMANAL (se hace al cerrar la semana o al completar sus 3 entrenos) de la semana ${b.lunes} a ${b.domingo}:
@@ -1444,37 +1447,162 @@ function ultimaSyncStrava() {
 let syncEnCurso = false;
 let abrirTrasCelebrar = null;   // ref de la carrera recién sincronizada: tras su celebración se abre analizada
 const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando la conexión'], [/sincronizar/i, 'Importando de Strava'], [/guardar|commit|push|post/i, 'Guardando tus actividades']];
-function barraSync() {
-  let b = $('#sync-st');
-  if (!b) {
-    b = document.createElement('div');
-    b.id = 'sync-st'; b.className = 'sync-st';
-    b.innerHTML = `<span class="sync-ico">${ICON_STRAVA}</span>
-      <div class="grow"><b id="sync-txt">Pidiendo la sincronización…</b><div class="sync-bar"><i id="sync-fill"></i></div></div>
-      <span class="sync-pct" id="sync-pct">0 %</span>`;
-    document.body.appendChild(b);
-  }
-  requestAnimationFrame(() => b.classList.add('on'));
-  return b;
+// ---------- Pantallas de carga APEX (una animación por sección, con la tipografía del logo) ----------
+// Nutrición: manzana azul que se come a bocados · Running: monigote con estela naranja que recorre el circuito del día ·
+// Fuerza: levantador que se atasca con la barra mientras carga y, al terminar, por fin la sube.
+// cargaApex(tipo, titulo, { sub, pct, libre }) → { set(pct, sub), sub(txt), fin(ok, final) → Promise }.
+// Sin set() avanza solo (curva asintótica hasta ~92 %); con set() muestra el progreso real (p. ej. el sync de GitHub).
+const CA_MORDISCOS = [[86, 42, 15], [14, 56, 15], [84, 80, 15], [16, 82, 14], [74, 28, 14], [24, 30, 16], [78, 60, 19], [22, 60, 19]];   // x, y, radio: acaban dejando el corazón
+const CA_RUTA = 'M34 92 C12 92 10 62 30 54 C50 46 58 20 88 22 C118 24 118 50 140 46 C166 41 192 52 184 80 C177 104 140 100 110 96 C80 92 62 92 34 92 Z';
+const CA_FZ = [   // poses del levantador (vista de frente, x = 60 ± semiancho): abajo atascado · de pie · barra arriba
+  { cab: 54, hom: [9, 62], codo: [13, 78], mano: [15, 93], cad: [6, 80], rod: [15, 92], pie: [12, 107] },
+  { cab: 34, hom: [9, 42], codo: [13, 57], mano: [14, 70], cad: [6, 68], rod: [8, 88], pie: [11, 107] },
+  { cab: 36, hom: [10, 44], codo: [17, 30], mano: [17, 15], cad: [6, 70], rod: [8, 89], pie: [12, 107] },
+];
+const CA_ANIMO = ['Vamos…', '¡Aguanta!', 'Un poco más…', '¡Empuja!', 'Casi…'];
+const letrasApex = t => [...t].map((c, i) => `<i style="animation-delay:${(i * 0.05).toFixed(2)}s">${c === ' ' ? '&nbsp;' : esc(c)}</i>`).join('');
+function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false } = {}) {
+  $('#carga-apex')?.remove();
+  const el = document.createElement('div');
+  el.id = 'carga-apex'; el.className = `carga-apex ca-${tipo}${libre ? ' libre' : ''}`;
+  const escena = {
+    nutri: `<g transform="translate(10 6)"><defs><mask id="ca-mask" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="130">
+        <rect x="-10" y="-10" width="120" height="130" fill="#fff"/>${CA_MORDISCOS.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="0" data-r="${r}" fill="#000"/>`).join('')}</mask></defs>
+      <g class="ca-manzana" mask="url(#ca-mask)">
+        <path class="ca-fruta" d="M50 30C38 22 18 24 14 44C10 64 22 92 36 98C42 101 46 98 50 97C54 98 58 101 64 98C78 92 90 64 86 44C82 24 62 22 50 30Z"/>
+        <path class="ca-brillo" d="M26 46C27 38 32 33 38 32"/></g>
+      <path class="ca-rabo" d="M50 31C50 23 52 17 56 12"/><path class="ca-hoja" d="M55 21C59 11 71 9 75 13C71 21 61 23 55 21Z"/></g>`,
+    run: `<defs><filter id="ca-blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2"/></filter></defs>
+      <path class="ca-pista" d="${CA_RUTA}"/><path class="ca-hecho" d="${CA_RUTA}" pathLength="100"/>
+      <path class="ca-cometa" d="${CA_RUTA}" pathLength="100" filter="url(#ca-blur)"/><path class="ca-estela" d="${CA_RUTA}" pathLength="100"/>
+      <g class="ca-meta" transform="translate(34 92)"><path d="M0 0V-14"/><rect x="0" y="-14" width="9" height="6"/></g><g class="ca-corredor"></g>`,
+    fuerza: `<line class="ca-suelo" x1="8" y1="108" x2="112" y2="108"/><g class="ca-atleta"></g>
+      <g class="ca-sudor"><ellipse cx="49" cy="0" rx="1.4" ry="2.2"/><ellipse cx="72" cy="0" rx="1.4" ry="2.2"/></g>`,
+  }[tipo];
+  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${tipo === 'run' ? '0 0 200 120' : '0 0 120 120'}">${escena}</svg>
+    <b class="ca-tit">${letrasApex(titulo.toUpperCase())}<em>…</em></b>
+    <span class="ca-sub"><span class="ca-txt">${esc(sub)}</span>${pct ? '<b class="ca-pct">0 %</b>' : ''}</span></div>`;
+  document.body.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('on'));
+  const q = s => el.querySelector(s), t0 = performance.now();
+  let objetivo = 0, visto = 0, auto = true, acabando = false, final = null, vivo = true;   // final = instante del remate (fuerza)
+  // --- dibujo por sección ---
+  const bocados = [...el.querySelectorAll('#ca-mask circle')], N = bocados.length;
+  const ruta = q('.ca-pista'), largo = ruta?.getTotalLength();
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const pose = t => {   // t 0→0,5: de abajo a de pie · 0,5→1: de pie a barra arriba
+    const [A, B] = t <= 0.5 ? [CA_FZ[0], CA_FZ[1]] : [CA_FZ[1], CA_FZ[2]], k = t <= 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+    const o = {};
+    for (const key in A) o[key] = Array.isArray(A[key]) ? [lerp(A[key][0], B[key][0], k), lerp(A[key][1], B[key][1], k)] : lerp(A[key], B[key], k);
+    return o;
+  };
+  const dibuja = (p, ahora) => {
+    if (tipo === 'nutri') {
+      bocados.forEach((c, i) => {   // cada bocado entra con un pequeño rebote al llegar su tramo
+        const k = Math.min(1, Math.max(0, (p - (i * 100) / N) / (100 / N) * 1.6));
+        const eb = k === 0 ? 0 : 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+        c.setAttribute('r', (c.dataset.r * eb).toFixed(2));
+      });
+      const mordiendo = bocados.some((c, i) => { const k = (p - (i * 100) / N) / (100 / N) * 1.6; return k > 0 && k < 1; });
+      q('.ca-manzana').style.transform = mordiendo ? `scale(${0.97 + 0.02 * Math.sin(ahora / 40)})` : '';
+    }
+    if (tipo === 'run') {
+      const v = Math.min(100, p);
+      q('.ca-estela').style.strokeDasharray = `${v} 100`;
+      q('.ca-hecho').style.strokeDasharray = `${v} 100`;
+      const a = Math.max(0, v - 12);
+      q('.ca-cometa').style.strokeDasharray = `0 ${a} ${v - a} 100`;
+      const pt = ruta.getPointAtLength((largo * v) / 100), pt2 = ruta.getPointAtLength(Math.min(largo, (largo * v) / 100 + 2));
+      const izq = pt2.x < pt.x - 0.05, fase = ahora / 85, pi = Math.sin(fase) * 0.7, br = Math.sin(fase) * 0.8;
+      const L = (x1, y1, x2, y2) => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+      const seg = (x, y, ang, l) => [x + Math.sin(ang) * l, y + Math.cos(ang) * l];
+      const cad = [1.5, -9], hom = [3.2, -16.5];
+      const pierna = s => { const r = seg(cad[0], cad[1], s * pi, 5); const f = seg(r[0], r[1], s * pi - 0.6 - 0.4 * Math.max(0, -s * Math.sin(fase)), 5); return L(...cad, ...r) + L(...r, ...f); };
+      const brazo = s => { const c = seg(hom[0], hom[1], -s * br, 4); const m = seg(c[0], c[1], -s * br + 1.9, 3.6); return L(...hom, ...c) + L(...c, ...m); };
+      const bote = Math.abs(Math.cos(fase)) * 1.2;
+      q('.ca-corredor').setAttribute('transform', `translate(${pt.x.toFixed(1)} ${(pt.y - bote).toFixed(1)}) scale(${izq ? -1.15 : 1.15} 1.15)`);
+      q('.ca-corredor').innerHTML = `<g class="ca-lejos">${pierna(-1)}${brazo(-1)}</g>${L(...cad, ...hom)}<circle cx="4.4" cy="-20.3" r="2.9"/>${pierna(1)}${brazo(1)}`;
+    }
+    if (tipo === 'fuerza') {
+      let t, b, jit;
+      if (final == null) {   // atascado: apenas sube con el progreso, tiembla y la barra se dobla
+        t = 0.05 + 0.33 * (p / 100) + Math.sin(ahora / 47) * 0.012;
+        b = 5 + Math.sin(ahora / 61) * 1.3; jit = Math.sin(ahora / 29) * 0.9;
+      } else {               // ¡por fin! sube de golpe por encima de la cabeza y la barra rebota
+        const k = Math.min(1, (ahora - final) / 650), e = 1 - Math.pow(1 - k, 3);
+        t = lerp(0.38, 1, e); jit = 0;
+        b = k < 1 ? 5 * (1 - e) : 2.5 * Math.cos((ahora - final - 650) / 55) * Math.exp(-(ahora - final - 650) / 260);
+      }
+      const P = pose(t), X = s => w => 60 + s * w, L = (x1, y1, x2, y2) => `<line x1="${(x1 + jit).toFixed(1)}" y1="${y1.toFixed(1)}" x2="${(x2 + jit).toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
+      let s = '';
+      for (const sd of [-1, 1]) {
+        const x = X(sd);
+        s += L(x(P.cad[0]), P.cad[1], x(P.rod[0]), P.rod[1]) + L(x(P.rod[0]), P.rod[1], x(P.pie[0]), P.pie[1]);
+        s += L(x(P.hom[0]), P.hom[1], x(P.codo[0]), P.codo[1]) + L(x(P.codo[0]), P.codo[1], x(P.mano[0]), P.mano[1]);
+      }
+      s += L(60, P.hom[1] - 3, 60, P.cad[1]) + L(60 - P.hom[0], P.hom[1], 60 + P.hom[0], P.hom[1]) + L(60 - P.cad[0], P.cad[1], 60 + P.cad[0], P.cad[1]);
+      const rojo = final == null ? Math.min(0.85, (ahora - t0) / 6000 + 0.15) : Math.max(0, 0.85 - (ahora - final) / 700);
+      s += `<circle class="ca-cabeza" cx="${(60 + jit).toFixed(1)}" cy="${P.cab.toFixed(1)}" r="6.2" style="fill:rgba(239,68,68,${rojo.toFixed(2)})"/>`;
+      if (final == null) s += `<g class="ca-esfuerzo">${L(46, P.cab - 7, 42, P.cab - 10)}${L(74, P.cab - 7, 78, P.cab - 10)}${L(60, P.cab - 11, 60, P.cab - 15)}</g>`;
+      const y = P.mano[1], xj = jit;
+      s += `<path class="ca-barra" d="M${10 + xj} ${(y + b).toFixed(1)} Q${60 + xj} ${(y - b).toFixed(1)} ${110 + xj} ${(y + b).toFixed(1)}"/>`;
+      for (const px of [12, 21, 99, 108]) { const ext = px === 12 || px === 108; s += `<rect class="ca-disco" x="${px - 3.5 + xj}" y="${(y + b * (ext ? 1 : 0.8) - (ext ? 9 : 12)).toFixed(1)}" width="7" height="${ext ? 18 : 24}" rx="1.5"/>`; }
+      q('.ca-atleta').innerHTML = s;
+      q('.ca-sudor').setAttribute('transform', `translate(${jit.toFixed(1)} ${P.cab.toFixed(1)})`);
+      q('.ca-sudor').style.opacity = final == null ? '' : '0';
+    }
+    const pc = q('.ca-pct'); if (pc) pc.textContent = Math.round(p) + ' %';
+  };
+  let ultimoAnimo = 0;
+  const bucle = ahora => {
+    if (!vivo) return;
+    if (auto && !acabando) objetivo = 92 * (1 - Math.exp(-(ahora - t0) / 4500));
+    visto += (objetivo - visto) * (acabando ? 0.16 : 0.07);
+    if (objetivo - visto < 0.3) visto = objetivo;
+    if (tipo === 'fuerza' && !pct && final == null && ahora - ultimoAnimo > 1300) { ultimoAnimo = ahora; q('.ca-txt').textContent = CA_ANIMO[Math.floor(Math.random() * CA_ANIMO.length)]; }
+    dibuja(visto, ahora);
+    requestAnimationFrame(bucle);
+  };
+  requestAnimationFrame(bucle);
+  const quitar = ms => new Promise(r => setTimeout(() => { el.classList.remove('on'); setTimeout(() => { vivo = false; el.remove(); r(); }, 300); }, ms));
+  return {
+    set(p, txt) { auto = false; objetivo = Math.max(objetivo, Math.min(100, p)); if (txt != null) q('.ca-txt').textContent = txt; },
+    sub(txt) { q('.ca-txt').textContent = txt; },
+    async fin(ok = true, rotulo) {
+      if (!ok) { el.classList.add('error'); q('.ca-tit').innerHTML = letrasApex(rotulo || 'ERROR'); return quitar(1300); }
+      const minimo = 1400 - (performance.now() - t0);         // que se vea la animación aunque guardar sea instantáneo
+      if (minimo > 0) await dormir(minimo);
+      acabando = true; auto = false; objetivo = 100;
+      while (visto < 99.7) await dormir(40);
+      if (tipo === 'fuerza') { final = performance.now(); q('.ca-txt').textContent = '¡Arriba!'; await dormir(750); }
+      el.classList.add('hecho');
+      q('.ca-tit').innerHTML = letrasApex((rotulo || (tipo === 'run' ? 'Listo' : 'Guardado')).toUpperCase()) + '<em class="ok">✓</em>';
+      return quitar(tipo === 'fuerza' ? 700 : 550);
+    },
+  };
+}
+function cargaAnalisis() {
+  const ca = cargaApex('run', 'Analizando', { sub: 'Leyendo tu sesión…' });
+  const fases = ['Ritmo y parciales…', 'Frecuencia cardíaca y deriva…', 'Cadencia y carga en rodillas…', 'Revisando el plan…', 'Escribiendo el análisis…'];
+  let i = 0; const tm = setInterval(() => ca.sub(fases[Math.min(i++, fases.length - 1)]), 1800);
+  return { sub: ca.sub, fin: (ok, r) => { clearInterval(tm); return ca.fin(ok, r); } };
 }
 async function sincronizarStrava() {
   if (syncEnCurso) return toast('Ya estoy sincronizando con Strava');
   syncEnCurso = true;
-  const barra = barraSync();
+  const ca = cargaApex('run', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true });
   let pct = 0, techo = 8;               // lo que se ve y hasta dónde puede avanzar sin noticias nuevas
   const pinta = (txt, objetivo, nuevoTecho) => {
-    if (txt) $('#sync-txt').textContent = txt;
     if (objetivo != null) pct = Math.max(pct, objetivo);
     if (nuevoTecho != null) techo = Math.max(techo, nuevoTecho);
-    $('#sync-fill').style.width = pct + '%'; $('#sync-pct').textContent = Math.round(pct) + ' %';
+    ca.set(pct, txt || null);
   };
   const avance = setInterval(() => { if (pct < techo - 1) pinta(null, pct + Math.max(0.15, (techo - pct) / 40)); }, 250);
-  const fin = (ok, msg) => {
+  const fin = async (ok, msg) => {
     clearInterval(avance);
-    if (ok) pinta('Listo', 100);
-    else barra.classList.add('error');
-    setTimeout(() => { barra.classList.remove('on'); setTimeout(() => barra.remove(), 400); syncEnCurso = false; }, ok ? 700 : 2600);
     if (msg) toast(msg);
+    await ca.fin(ok, ok ? 'Listo' : 'Sin sincronizar');
+    syncEnCurso = false;
   };
   pinta('Pidiendo la sincronización…', 2, 8);
   const t0 = Date.now() - 15000;
@@ -1512,7 +1640,8 @@ async function sincronizarStrava() {
     await cargar(true);
   } catch (e) { return fin(false, esErrorRed(e) ? 'Sin conexión: no he podido sincronizar' : e.message); }
   const nuevas = csv('entrenos').rows.filter(e => !antes.has(refDe(e)));
-  fin(true);
+  ca.sub('Datos al día');
+  await fin(true);
   // Lo nuevo, sin recargar: se cierran hojas y capas y se celebra como al entrar en la app.
   cerrarSheet();
   if (!$('#inmersion').hidden) { $('#inmersion').classList.remove('open'); $('#inmersion').hidden = true; document.body.classList.remove('inmerso'); }
@@ -1528,13 +1657,11 @@ async function sincronizarStrava() {
 async function simularSync(e) {
   if (syncEnCurso) return;
   syncEnCurso = true;
-  const barra = barraSync(), espera = ms => new Promise(r => setTimeout(r, ms));
-  $('#sync-fill').style.transition = 'width 1.2s ease';
-  for (const [t, p] of [['Pidiendo la sincronización…', 6], ['En cola en GitHub…', 15], ['Preparando la conexión…', 34], ['Importando de Strava…', 61], ['Guardando tus actividades…', 82], ['Cargando tus datos…', 95], ['Listo', 100]]) {
-    $('#sync-txt').textContent = t; $('#sync-fill').style.width = p + '%'; $('#sync-pct').textContent = p + ' %';
-    await espera(t === 'Listo' ? 800 : 1300);
+  const ca = cargaApex('run', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true });
+  for (const [t, p] of [['Pidiendo la sincronización…', 6], ['En cola en GitHub…', 15], ['Preparando la conexión…', 34], ['Importando de Strava…', 61], ['Guardando tus actividades…', 82], ['Cargando tus datos…', 95]]) {
+    ca.set(p, t); await dormir(1300);
   }
-  barra.classList.remove('on'); setTimeout(() => barra.remove(), 400); syncEnCurso = false;
+  ca.sub('Datos al día'); await ca.fin(true, 'Listo'); syncEnCurso = false;
   cerrarSheet();
   runTab = 'resumen';
   if (seccion !== 'run') irA('run', 'left'); else render();
@@ -1721,8 +1848,10 @@ function formFuerza() {
     if (!min) return toast('Indica la duración');
     const { header } = csv('fuerza');
     const fila = { fecha: $('#z-f').value, rutina: limpio($('#z-rut').value), duracion_min: min, rpe: rpe || '', carga: rpe ? rpe * min : '', notas: limpio($('#z-notas').value), fuente: 'manual' };
-    try { await appendLines('fuerza', [toLine(header, fila)], `fuerza ${fila.fecha} ${fila.rutina}`); cerrarSheet(); toast('Sesión de fuerza guardada ✓'); render(); }
-    catch (e) { toast(e.message); }
+    $('#z-save').disabled = true;
+    const ca = cargaApex('fuerza', 'Guardando', { sub: 'Vamos…' });
+    try { await appendLines('fuerza', [toLine(header, fila)], `fuerza ${fila.fecha} ${fila.rutina}`); await ca.fin(true); cerrarSheet(); toast('Sesión de fuerza guardada ✓'); render(); }
+    catch (e) { ca.fin(false); toast(e.message); $('#z-save').disabled = false; }
   });
 }
 
@@ -2246,7 +2375,7 @@ function promptCoach(e) {
     `${x.fecha} ${x.tipo} ${x.distancia_km}km ${x.duracion_min}min ${x.ritmo_min_km}/km FC${x.fc_media || '?'} RPE${x.rpe || '?'} ${x.notas} (${x.fuente})`).join('\n');
   const planHoy = planRows().find(x => x.fecha === e.fecha);
   return `Eres APEX, mi entrenador de running (media distancia, prevención de lesiones). Hoy es ${fecha}.
-Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}. Días: ${p.dias_entreno}. Molestias: ${p.molestias}.
+Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}.${p.carrera_previa && p.fecha_previa >= ahora().fecha ? ` Carrera intermedia: ${p.carrera_previa} el ${p.fecha_previa}.` : ""} Días: ${p.dias_entreno}. Molestias: ${p.molestias}.
 Zonas: rodajes Z2 con alerta de FC en 148–152 ppm. Mi Fitness es más fiable que Strava (Strava infla la distancia ~2–4 %).
 Reglas: progresión prudente (≤10 % de volumen semanal), descarga cada 3–4 semanas, ACWR >1,3 = vigilar. Si hay dolor o molestia: no progresar y recomendar consultar a un profesional. Sin consejos médicos.
 
@@ -2470,7 +2599,11 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). Usa null si
       await modify('entrenos', t => t.split('\n').map(l => (l === e._raw ? linea : l)).join('\n'), `completa datos ${e.fecha} ${nuevo.distancia_km} km`);
       await borrarAnalisis(e);
       const guardado = csv('entrenos').rows.find(r => r._raw === linea) || { ...nuevo, _raw: linea };
-      if (cfg.gemini) { b.innerHTML = '<i class="spinner"></i> Reanalizando con los datos nuevos…'; await analizarSesion(guardado).catch(err => toast(err.message)); }
+      if (cfg.gemini) {
+        b.innerHTML = '<i class="spinner"></i> Reanalizando con los datos nuevos…';
+        const ca = cargaAnalisis();
+        await analizarSesion(guardado).then(() => ca.fin(true, 'Analizado'), err => { ca.fin(false); toast(err.message); });
+      }
       toast('Datos completados ✓');
       render();
       inmersion(guardado);
@@ -2571,7 +2704,8 @@ function inmersion(e, ev) {
   $('#im-go')?.addEventListener('click', async () => {
     if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
     const b = $('#im-go'); b.disabled = true; b.innerHTML = '<i class="spinner"></i> Analizando…';
-    try { await analizarSesion(e); inmersion(e); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Analizar este entreno'; }
+    const ca = cargaAnalisis();
+    try { await analizarSesion(e); await ca.fin(true, 'Analizado'); inmersion(e); } catch (err) { ca.fin(false); toast(err.message); b.disabled = false; b.textContent = 'Analizar este entreno'; }
   });
 }
 
@@ -2750,6 +2884,7 @@ function escalar(x, g) {
 async function guardarPlato() {
   const { fecha, hora } = ahora(), { header } = csv('comidas'), btn = $('#plato-save');
   btn.disabled = true; btn.textContent = 'Guardando…';
+  const ca = cargaApex('nutri', 'Guardando', { sub: comidaSel ? `${comidaSel[0].toUpperCase()}${comidaSel.slice(1)} · ${plato.length} alimento${plato.length > 1 ? 's' : ''}` : '' });
   try {
     await appendLines('comidas', plato.map(x => toLine(header, { fecha, hora, comida: comidaSel, ...x, alimento: limpio(x.alimento) })),
       `${comidaSel} (${plato.length} alimentos)`);
@@ -2757,8 +2892,9 @@ async function guardarPlato() {
     const fv = plato[0].fecha || fecha, previas = csv('comidas').rows.filter(r => r.fecha === fv && r.comida === comidaSel).length;
     const kcalPlato = Math.round(plato.reduce((s, x) => s + x.kcal, 0));
     if (valPend && !previas) await guardarValoracion(fv, comidaSel, { ...valPend, kcal: kcalPlato }).catch(() => {});   // no bloquea la comida
+    await ca.fin(true);
     plato = []; valPend = null; recordarPlato(); abiertas.add(comidaSel); cerrarSheet(); toast('Comida guardada ✓'); render();
-  } catch (e) { toast(e.message); btn.disabled = false; }
+  } catch (e) { ca.fin(false); toast(e.message); btn.disabled = false; }
 }
 // Una valoración por comida y día (la última sustituye a la anterior).
 const VAL_COLS = ['fecha', 'comida', 'tono', 'texto', 'kcal'];   // kcal = subtotal de la comida al valorarla
@@ -3353,8 +3489,9 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). recuperacio
       if (guardada && cfg.gemini) {
         $('#e-save').disabled = true; $('#e-save').innerHTML = '<i class="spinner"></i> Analizando el entreno…';
         // Primero la celebración; al pulsar «Continuar» se abre el análisis.
-        try { await analizarSesion(guardada); runTab = 'resumen'; marcarCelebrado(refRun(guardada)); cerrarSheet(); render(); celebrarRun(guardada, () => inmersion(guardada)); return; }
-        catch (err) { toast(err.message); }
+        const ca = cargaAnalisis();
+        try { await analizarSesion(guardada); await ca.fin(true, 'Analizado'); runTab = 'resumen'; marcarCelebrado(refRun(guardada)); cerrarSheet(); render(); celebrarRun(guardada, () => inmersion(guardada)); return; }
+        catch (err) { ca.fin(false); toast(err.message); }
       }
       cerrarSheet(); toast('Entreno guardado ✓'); render();
     } catch (e) { toast(e.message); }

@@ -104,6 +104,7 @@ ol.steps { padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
 @keyframes secIn { from { opacity: 0; transform: translateX(-24px) skewX(-24deg); filter: blur(3px); } }
 .goal { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; background: rgba(0,0,0,.22); color: #fff; }
 .goal .li { width: 14px; height: 14px; }
+.goal-previa { padding-left: 8px; border-left: 1px solid rgba(255,255,255,.35); }
 .top-actions { display: flex; gap: 8px; align-self: flex-start; }
 .icon-btn { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.18); }
 body[data-sec="ajustes"] #btn-ajustes { background: rgba(255,255,255,.4); }
@@ -1091,21 +1092,49 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .pers-op:disabled { opacity: .45; }
 .pers-op:not(:disabled):active { transform: scale(.98); }
 
-/* 2.31: barra de sincronización con Strava (naranja, progreso real del sync) */
-.sync-st { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); z-index: 70; width: min(92vw, 420px);
-  transform: translate(-50%, -140%); transition: transform .45s cubic-bezier(.22,1,.36,1);
-  display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border-radius: 18px;
-  background: color-mix(in srgb, var(--card) 94%, transparent); border: 1px solid var(--line); color: var(--text);
-  box-shadow: 0 10px 30px rgba(0,0,0,.25); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
-.sync-st.on { transform: translate(-50%, 0); }
-.sync-st .grow { display: grid; gap: 7px; }
-.sync-st b { font-size: 13.5px; font-weight: 700; }
-.sync-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: #fc4c02; color: #fff; }
-.sync-ico svg { width: 18px; height: 18px; fill: currentColor; }
-.sync-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, #fc4c02 16%, var(--line)); overflow: hidden; }
-.sync-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #ff7a3d, #fc4c02); transition: width .35s linear;
-  background-size: 200% 100%; animation: syncBrillo 1.4s linear infinite; }
-@keyframes syncBrillo { from { background-position: 0 0; } to { background-position: -200% 0; } }
-.sync-pct { font-size: 13px; font-weight: 800; color: #fc4c02; min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
-.sync-st.error .sync-bar i { background: #e11d48; animation: none; }
-.sync-st.error .sync-pct { color: #e11d48; }
+/* Pantallas de carga APEX: tarjeta pequeña, centrada y algo baja, con la animación de la sección y el rótulo en la tipografía del logo */
+.carga-apex { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 30%, transparent);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); opacity: 0; transition: opacity .3s; --ca: #2f7bff; }
+.carga-apex.libre { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
+.carga-apex.on { opacity: 1; }
+.ca-run { --ca: #fc4c02; } .ca-fuerza { --ca: var(--f-txt); }
+.ca-caja { display: grid; justify-items: center; gap: 6px; min-width: 210px; padding: 14px 24px 14px; border-radius: var(--r-xl); background: var(--card);
+  box-shadow: 0 18px 50px rgba(0,0,0,.2), 0 0 0 1px var(--line), 0 0 26px color-mix(in srgb, var(--ca) 22%, transparent);
+  transform: translateY(14vh) scale(.92); transition: transform .4s cubic-bezier(.16,1,.3,1); pointer-events: auto; }
+.carga-apex.on .ca-caja { transform: translateY(12vh) scale(1); }
+.ca-svg { width: 118px; height: 118px; overflow: visible; stroke: none; }
+.ca-run .ca-svg { width: 200px; height: 120px; }
+.ca-tit { display: flex; align-items: baseline; font-size: 21px; font-weight: 900; font-style: italic; letter-spacing: .14em; padding-left: .14em; color: var(--ca); line-height: 1.1; }
+.ca-tit i { font-style: italic; display: inline-block; transform: skewX(-10deg); animation: caLetra .55s cubic-bezier(.16,1,.3,1) both; }
+.ca-tit em { font-style: normal; margin-left: .05em; animation: caPunto 1.1s ease-in-out infinite; }
+.ca-tit em.ok { animation: caOk .4s cubic-bezier(.3,1.6,.5,1) both; margin-left: .3em; }
+.ca-sub { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--muted); min-height: 16px; }
+.ca-pct { color: var(--ca); font-weight: 800; font-variant-numeric: tabular-nums; }
+.carga-apex.error { --ca: #e11d48; }
+@keyframes caLetra { 0% { opacity: 0; transform: translateX(-26px) skewX(-30deg); filter: blur(4px); } 100% { opacity: 1; transform: translateX(0) skewX(-10deg); filter: blur(0); } }
+@keyframes caPunto { 50% { opacity: .25; } }
+@keyframes caOk { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+/* Nutrición: manzana */
+.ca-fruta { fill: #2f7bff; } .ca-hoja { fill: #22b8ff; } .ca-rabo { fill: none; stroke: #1e3a8a; stroke-width: 3; stroke-linecap: round; }
+.ca-brillo { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 3.5; stroke-linecap: round; }
+.ca-manzana { transform-box: fill-box; transform-origin: center; }
+@media (prefers-color-scheme: dark) { .ca-rabo { stroke: #9cc3ff; } }
+/* Running: circuito con estela */
+.ca-pista { fill: none; stroke: color-mix(in srgb, #fc4c02 18%, var(--line)); stroke-width: 3; stroke-dasharray: 2 4; stroke-linecap: round; }
+.ca-hecho { fill: none; stroke: color-mix(in srgb, #fc4c02 35%, transparent); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 0 100; }
+.ca-estela { fill: none; stroke: #fc4c02; stroke-width: 3.2; stroke-linecap: round; stroke-dasharray: 0 100; }
+.ca-cometa { fill: none; stroke: #ff8a3d; stroke-width: 7; stroke-linecap: round; opacity: .8; stroke-dasharray: 0 100; }
+.ca-meta path { stroke: var(--text); stroke-width: 1.4; } .ca-meta rect { fill: #fc4c02; }
+.ca-corredor { stroke: var(--text); stroke-width: 2.1; stroke-linecap: round; fill: var(--text); }
+.ca-corredor line { fill: none; } .ca-lejos { opacity: .45; }
+/* Fuerza: levantador */
+.ca-atleta { stroke: var(--f-txt); stroke-width: 3.2; stroke-linecap: round; fill: none; }
+.ca-cabeza { stroke-width: 2.6; }
+.ca-barra { stroke: var(--text); stroke-width: 2.6; fill: none; }
+.ca-disco { fill: var(--f-txt); stroke: none; }
+.ca-esfuerzo { stroke-width: 1.6; opacity: .7; animation: caPunto .35s steps(2) infinite; }
+.ca-suelo { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
+.ca-sudor { fill: #22b8ff; transition: opacity .2s; }
+.ca-sudor ellipse { animation: caGota 1s ease-in infinite; }
+.ca-sudor ellipse:nth-child(2) { animation-delay: .5s; }
+@keyframes caGota { 0% { transform: translateY(-2px); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(14px); opacity: 0; } }
