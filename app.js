@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.33.2';
+const VERSION = '2.34.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -108,7 +108,8 @@ function parseCsv(text) {
   return { header, rows };
 }
 const toLine = (header, r) => header.map(h => fmtField(r[h])).join(',');
-const limpio = s => String(s ?? '').replace(/[,"\n]/g, ' ').replace(/\s+/g, ' ').trim();
+// Sin comas (van en CSV): la coma decimal pasa a punto ("6,0 km" → "6.0 km", no "6 0 km").
+const limpio = s => String(s ?? '').replace(/(\d),(?=\d)/g, '$1.').replace(/[,"\n]/g, ' ').replace(/\s+/g, ' ').trim();
 
 // ---------- GitHub ----------
 const b64dec = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, '')), c => c.charCodeAt(0)));
@@ -326,7 +327,7 @@ function renderNutri(hoy) {
         <div><span>Ingesta</span><i><em style="width:${Math.min(100, (n.t.kcal / Math.max(n.gasto, n.t.kcal)) * 100)}%"></em></i><b>${fmt(n.t.kcal)}</b></div>
         <div><span>Gasto</span><i><em class="g" style="width:${Math.min(100, (n.gasto / Math.max(n.gasto, n.t.kcal)) * 100)}%"></em></i><b>${fmt(n.gasto)}</b></div>
       </div>
-      <span class="bal-eq">${def ? '≈ ' + (Math.abs(bal) / 7700).toFixed(2).replace('.', ',') + ' kg de grasa' : 'Mañana compensa con un día más ligero'} · ${fmt(n.act.pasos || 0)} pasos</span>
+      <span class="bal-eq">${def ? '≈ ' + (Math.abs(bal) / 7700).toFixed(2).replace('.', ',') + ' kg de grasa' : 'Mañana compensa con un día más ligero'}</span>
     </button>`;
 
   const cerrado = bal != null;
@@ -507,7 +508,9 @@ function bloqueSemana(l, hoy) {
     if (d.fut) return `<div class="hb-dia fut"><span class="hb-ic vacio"></span>${et}<b class="hb-txt">—</b></div>`;
     // Día pasado con comidas pero sin datos del reloj → se puede cerrar desde aquí.
     if (d.bal == null && d.f < hoy && d.comidas) return `<button class="hb-dia vacio cerrable" data-cerrar="${d.f}"><span class="hb-ic vacio"></span>${et}<b class="hb-txt">Sin cerrar</b><span class="hb-cta">Cerrar ›</span></button>`;
-    if (d.bal == null) return `<div class="hb-dia ${d.f === hoy ? 'hoy' : 'vacio'}"><span class="hb-ic vacio"></span>${et}<b class="hb-txt">${d.f === hoy ? `En curso · ${fmt(d.kcal)} kcal` : 'Sin datos'}</b></div>`;
+    // Día pasado sin nada registrado → tarjeta para meter el total del día (consumidas, gastadas y pasos).
+    if (d.bal == null && d.f < hoy) return `<button class="hb-dia vacio cerrable" data-manual="${d.f}"><span class="hb-ic vacio"></span>${et}<b class="hb-txt">Sin datos</b><span class="hb-cta">Completar ›</span></button>`;
+    if (d.bal == null) return `<div class="hb-dia hoy"><span class="hb-ic vacio"></span>${et}<b class="hb-txt">En curso · ${fmt(d.kcal)} kcal</b></div>`;
     const def = d.bal < 0, gasto = d.kcal - d.bal, tope = Math.max(d.kcal, gasto, 1);
     // Al tocarla, la tarjeta muestra dos barras (ingesta y gasto) a escala para ver el balance de un vistazo.
     return `<div class="hb-dia ${def ? 'def' : 'sup'}" data-ver data-f="${d.f}" role="button" style="--w:${Math.round(Math.abs(d.bal) / max * 100)}%;--d:${i * 60}ms">
@@ -595,6 +598,8 @@ function abrirHistorial(foco, recargar) {
   el.onclick = e => {
     const c = e.target.closest('[data-cerrar]');
     if (c) return cerrarDiaPasado(c.dataset.cerrar);
+    const m = e.target.closest('[data-manual]');
+    if (m) return cerrarDiaPasado(m.dataset.manual, vistaDiaManual);
     const v = e.target.closest('.hb-dia[data-ver]');
     if (v) v.classList.toggle('ver');
   };
@@ -611,10 +616,10 @@ function abrirHistorial(foco, recargar) {
 }
 function cerrarHistorial() { const el = $('#hist'); if (el) el.hidden = true; document.body.classList.remove('hist-on'); }
 // Cierre de un día anterior desde el historial: la hoja se abre por encima y, al guardar, el historial se actualiza en esa semana.
-function cerrarDiaPasado(f) {
+function cerrarDiaPasado(f, vista = vistaCierre) {
   $('#sheet').hidden = false; $('#sheet').classList.add('sobre');
   navPush();
-  vistaCierre(f, () => abrirHistorial(f, true));
+  vista(f, () => abrirHistorial(f, true));
 }
 
 // ---------- «Atrás» del sistema (gesto lateral de Android / botón atrás) ----------
@@ -738,7 +743,6 @@ function animarAnillo(total, ref) {
 
 // ---------- Running ----------
 let runTab = 'resumen';
-let verProx = false;   // con el logro hecho, la noria se abre desde el botón negro
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const DIAS_LARGOS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const esSesion = x => !/^(descanso|fuerza)/.test(norm(x.sesion));
@@ -805,29 +809,21 @@ function renderRun(hoy, dir) {
   const semPlan = r1(plan.filter(x => x.fecha >= lun && x.fecha <= dom && esSesion(x)).reduce((s, x) => s + kmPlan(x), 0));
   const semAct = r.semanas.at(-1), maxKm = Math.max(5, semPlan, ...r.semanas.map(s => s.km));
   const pct = semPlan ? Math.min(1, semAct.km / semPlan) : 0;
-  const ultima = r.all.filter(e => e.fecha >= addDays(hoy, -3)).at(-1);
+  // La última sesión hecha es la tarjeta principal hasta 12 h antes de la siguiente. Resumen y análisis, solo al tocarla.
+  const ultima = r.all.filter(e => e.fecha <= hoy).at(-1), reciente = ultima && ultima.fecha >= addDays(hoy, -3);
   const aUlt = ultima && analisisDe(ultima), fallo = ultima && fallidos.get(refDe(ultima));
-
+  const principal = ultima && vigente(ultima.fecha, plan.filter(esSesion)) ? ultima : null;
   const tarjeta = (x, i) => tarjetaHTML(x, i, hoy);
 
-  // Entreno de hoy hecho → "Logro del día" (principal). Si no, aviso del análisis más reciente.
-  const hoyE = r.hoyE.at(-1), aHoy = hoyE && analisisDe(hoyE);
-  let chip = '';
-  if (hoyE) chip = logroHTML(hoyE, aHoy, fallidos.get(refDe(hoyE)));
-  else if (ultima && aUlt) chip = `<button class="analysis-chip ${valClase(aUlt)}" id="chip-an">${valIcon(aUlt)} <span>${esc(tituloAn(aUlt))}</span></button>`;
-  else if (ultima && !cfg.gemini) chip = `<button class="analysis-chip" id="chip-an">${ICO.llave}<span>Añade la clave de Gemini para analizar tus entrenos</span></button>`;
-  else if (ultima && fallo) chip = `<button class="analysis-chip mid" id="chip-an">${ICO.aviso}<span>${esc(fallo)} · <u>Reintentar</u></span></button>`;
-  else if (ultima) chip = `<div class="analysis-chip"><i class="spinner"></i><span>Analizando tu ${esc(ultima.tipo)} del ${new Date(ultima.fecha + 'T12:00:00Z').getUTCDate()}…</span></div>`;
-
   // Con el logro del día hecho, la noria se esconde tras un botón negro.
-  const ocultarRueda = hoyE && ruedaN && !verProx;
+  const ocultarRueda = principal && ruedaN;
   const sig = pend[0], dSig = sig && new Date(sig.fecha + 'T12:00:00Z');
-  body.innerHTML = `${revisionHTML(hoy)}${ajusteHTML(hoy)}${testCargaHTML(hoy)}${chip}${recuperacionHTML()}
+  body.innerHTML = `${principal ? logroHTML(principal, aUlt, fallo, hoy, reciente) : ''}${recuperacionHTML()}${cierreMesHTML(hoy)}${revisionHTML(hoy)}${ajusteHTML(hoy)}${testCargaHTML(hoy)}
     ${ocultarRueda ? `<button class="btn-negro" id="btn-prox">
         <span class="bn-sym">${SIMBOLO[tipoSesion(`${sig.sesion} ${sig.detalle}`)]}</span>
         <span class="grow"><b>Próximas sesiones</b><small>${sig.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[dSig.getUTCDay()]} · ${esc(sig.sesion)}</small></span>
         <span class="bn-arrow">›</span></button>`
-    : `<div class="rueda ${hoyE ? 'aparece' : ''}" id="rueda">${pend.map(tarjeta).join('') || '<div class="next pos0"><b class="next-what">Sin sesiones pendientes</b><span class="next-detail">Pide un plan nuevo al agente</span></div>'}
+    : `<div class="rueda ${principal ? 'aparece' : ''}" id="rueda">${pend.map(tarjeta).join('') || '<div class="next pos0"><b class="next-what">Sin sesiones pendientes</b><span class="next-detail">Pide un plan nuevo al agente</span></div>'}
       ${ruedaN > 1 ? `<div class="rueda-dots">${pend.map((_, i) => `<i data-d="${i}"></i>`).join('')}</div>` : ''}
     </div>
     ${ruedaN > 1 ? '<p class="rueda-hint">Desliza ↑↓ para ver más sesiones</p>' : ''}`}
@@ -851,23 +847,23 @@ function renderRun(hoy, dir) {
   bindAjuste(hoy);
   $('#chip-rev')?.addEventListener('click', ev => { const b = revisionPendiente(hoy); if (b) verRevision(ev, b); });
   arrancarRecuperacion();
-  if (hoyE) {
-    $('#logro')?.addEventListener('click', ev => {
-      if (aHoy) return inmersion(hoyE, ev);
-      if (!cfg.gemini) return irA('ajustes');
-      fallidos.delete(refDe(hoyE)); renderRun(hoy); analizarAuto(hoyE);
+  $('#chip-mes')?.addEventListener('click', ev => { const m = mesPendiente(hoy); if (m) verCierreMes(ev, m); });
+  const pedirAnalisis = reciente && !aUlt && cfg.gemini;
+  if (principal) {
+    $('#logro').addEventListener('click', ev => {
+      if (!pedirAnalisis || !fallo) return inmersion(ultima, ev);
+      fallidos.delete(refDe(ultima)); renderRun(hoy); analizarAuto(ultima);
     });
-    contar($('#logro-km'), num(hoyE.distancia_km), '', 2);
-    if (!aHoy && !fallidos.has(refDe(hoyE)) && cfg.gemini) analizarAuto(hoyE);
-    return;
+    if ($('#logro-km')) contar($('#logro-km'), num(ultima.distancia_km), '', 2);
   }
-  $('#chip-an')?.addEventListener('click', () => {
-    if (aUlt) return inmersion(ultima);
-    if (!cfg.gemini) return irA('ajustes');
-    fallidos.delete(refDe(ultima)); renderRun(hoy); analizarAuto(ultima);
-  });
-  if (ultima && !aUlt && !fallo && cfg.gemini) analizarAuto(ultima);
+  if (pedirAnalisis && !fallo) analizarAuto(ultima);
 }
+// ¿Sigue mandando en pantalla lo hecho el día f? Hasta 12 h antes de la siguiente sesión (hora habitual: perfil, «hora_entreno»).
+function vigente(f, siguientes) {
+  const { fecha, hora } = ahora(), h = (perfil().hora_entreno || '').match(/^\d{2}:\d{2}/);
+  return RG.logroVigente({ fecha: f, siguientes: siguientes.map(x => x.fecha), hora: h ? h[0] : undefined, ahora: `${fecha} ${hora}` });
+}
+const tagLogro = (f, hoy) => f === hoy ? 'Logro del día' : f === addDays(hoy, -1) ? 'Logro de ayer' : `Último logro · ${DIAS[dow(f)]} ${diaMes(f)}`;
 
 // ---------- Crear ruta: recorrido circular desde donde estés con los km del día, para correrlo con Google Maps ----------
 // Las rutas a pie salen del servidor público de OpenStreetMap (OSRM, perfil a pie, sin clave). Cada alternativa es un lazo:
@@ -1229,6 +1225,7 @@ function revisionPendiente(hoy) {
   return null;
 }
 function revisionHTML(hoy) {
+  if (mesPendiente(hoy)) return '';   // el cierre del mes ya replanifica lo siguiente
   const b = revisionPendiente(hoy);
   if (!b) return '';
   return `<button class="analysis-chip mid rev-chip" id="chip-rev">${ic('calendario')}
@@ -1318,6 +1315,157 @@ async function revisarSemana(b, hoy) {
     ...ses.map(s => `<!-- plan:${s.fecha}|${limpio(s.dia)}|${limpio(s.sesion)}|${limpio(s.detalle)} -->`),
   ].join('\n');
   await modify('analisis', t => t.replace(/\n*$/, '\n\n') + bloque + '\n', `revisión semana ${b.lunes}`);
+}
+
+// ---------- Cierre del bloque mensual: encuesta de 3 preguntas → APEX crea el plan del mes siguiente y lo implanta ----------
+// Al terminar la última sesión de running del mes (o el propio mes). Aquí la confirmación es la encuesta: el plan se escribe
+// directamente (petición del atleta) y se puede deshacer desde el resultado. Topes de km y validación: app/reglas.js.
+const MES_PREG = [
+  ['carga', '¿Cómo has terminado el mes?', [['ganas', 'Con ganas de más', 'Me ha sobrado energía'], ['justa', 'Bien · carga justa', 'Cansado a ratos, pero recupero'],
+    ['cansado', 'Cansado', 'Me cuesta llegar fresco a las sesiones'], ['limite', 'Al límite', 'Arrastro fatiga: necesito bajar']]],
+  ['molestia', '¿Tienes alguna molestia ahora mismo?', [['no', 'Ninguna', 'Corro sin notar nada'], ['leve', 'Leve', 'La noto, pero no me cambia la zancada'],
+    ['limita', 'Me limita al correr', 'Me hace parar o correr distinto']]],
+  ['tiempo', '¿Cuánto podrás entrenar el próximo mes?', [['normal', '3 días, como ahora', 'Martes, jueves y domingo'], ['cortos', '3 días, pero cortos', 'Entre semana, máximo 45 minutos'],
+    ['dos', 'Solo 2 días por semana', 'Mejor la calidad y la tirada']]],
+];
+const nombreMes = ym => MES_L[+ym.slice(5) - 1].toLowerCase();
+const mesesCerrados = () => [...(D.analisis?.text || '').matchAll(/<!-- ref:mes-(\d{4}-\d{2}) -->/g)].map(m => m[1]);
+function mesPendiente(hoy) {
+  return RG.mesPorCerrar({ plan: planRows(), entrenos: csv('entrenos').rows, hoy, objetivo: perfil().fecha_objetivo, cerrados: mesesCerrados() });
+}
+function cierreMesHTML(hoy) {
+  const m = mesPendiente(hoy);
+  return m ? `<button class="analysis-chip rev-chip mes-chip" id="chip-mes">${ic('trofeo')}
+    <span class="grow"><b>Has terminado el bloque de ${nombreMes(m.mes)}</b><small>3 preguntas y te preparo el plan de ${nombreMes(m.sig)}</small></span><span class="bn-arrow">›</span></button>` : '';
+}
+function verCierreMes(ev, m) {
+  const ses = csv('entrenos').rows.filter(e => e.fecha.startsWith(m.mes)), km = r1(ses.reduce((s, e) => s + num(e.distancia_km), 0));
+  const resp = {};
+  const cerrar = abrirCapa(ev, 'im-rev', `
+    <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
+    <div class="im-content">
+      <div class="im-hero"><span class="sym big">${ic('trofeo')}</span><b class="im-km">${kmTxt(km)}<small>km</small></b>
+        <span class="im-sub">Bloque de ${nombreMes(m.mes)} · ${ses.length} sesiones</span></div>
+      ${MES_PREG.map(([k, tit, ops], i) => `<section class="im-sec plan"><h4>${i + 1} · ${tit}</h4><div class="pers-ops mes-ops">${ops.map(([v, t, d]) =>
+        `<button class="pers-op" data-mp="${k}" data-v="${v}" aria-pressed="false"><span class="grow"><b>${t}</b><small>${d}</small></span></button>`).join('')}</div>
+        ${k === 'molestia' ? '<input id="mes-donde" class="mes-txt" maxlength="60" placeholder="¿Dónde? p. ej. pretibial derecho" hidden>' : ''}</section>`).join('')}
+      <input id="mes-extra" class="mes-txt" maxlength="200" placeholder="Opcional: viajes, días sin poder correr, qué quieres mejorar…">
+      <div class="mes-pie"><p class="im-mot">Al pulsar, sustituyo el running del plan entre el ${ddmm(m.desde)} y el ${ddmm(m.hasta)}. Las carreras y la fuerza ya planificada se respetan.</p>
+      <button class="im-btn" id="mes-go" disabled>${cfg.gemini ? `Crear el plan de ${nombreMes(m.sig)}` : 'Añade la clave de Gemini en Ajustes'}</button></div>
+    </div>`);
+  const go = $('#mes-go');
+  if (!cfg.gemini) go.disabled = false;
+  $$('[data-mp]').forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.mp;
+    resp[k] = b.dataset.v;
+    $$(`[data-mp="${k}"]`).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    if (k === 'molestia') $('#mes-donde').hidden = b.dataset.v === 'no';
+    if (cfg.gemini) go.disabled = MES_PREG.some(([q]) => !resp[q]);
+  }));
+  go.addEventListener('click', async () => {
+    if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
+    resp.donde = resp.molestia === 'no' ? '' : limpio($('#mes-donde').value);
+    resp.extra = limpio($('#mes-extra').value);
+    const bloquear = v => $$('#inmersion .im-content button, #inmersion .im-content input').forEach(x => { x.disabled = v; });
+    bloquear(true); go.innerHTML = '<i class="spinner"></i> Creando tu plan…';
+    try { verMesCreado(m, await crearPlanMes(m, resp)); }
+    catch (err) { toast(err.message); bloquear(false); go.textContent = `Crear el plan de ${nombreMes(m.sig)}`; }
+  });
+}
+function promptMes(m, resp, semanas, carreras) {
+  const p = perfil(), { fecha: hoy } = ahora();
+  const elegido = k => { const [, tit, ops] = MES_PREG.find(q => q[0] === k), o = ops.find(x => x[0] === resp[k]); return `${tit} → ${o[1]} (${o[2]})`; };
+  const cabecera = (D.plan?.text || '').split('\n').filter(l => l.trim() && !l.startsWith('|')).join('\n');
+  return `Eres APEX, mi entrenador de running (media distancia, prevención de lesiones). Hoy es ${hoy}.
+Atleta: ${p.peso_kg} kg, ${p.edad} años. Objetivo: ${p.objetivo_carrera} el ${p.fecha_objetivo}. Molestias en el perfil: ${p.molestias}.
+
+He terminado el bloque de ${nombreMes(m.mes)}. Crea MI PLAN DE RUNNING del ${m.desde} al ${m.hasta}.
+
+ENCUESTA DE CIERRE (manda sobre todo lo demás):
+- ${elegido('carga')}
+- ${elegido('molestia')}${resp.donde ? ` · zona: ${resp.donde}` : ''}
+- ${elegido('tiempo')}
+${resp.extra ? `- Comentario: ${resp.extra}` : ''}
+
+Cabecera del plan (macrociclo y carreras; sigue sus indicaciones):
+${cabecera}
+
+Entrenos de las últimas 6 semanas:
+${csv('entrenos').rows.filter(x => x.fecha >= addDays(hoy, -42)).map(x => `${x.fecha} ${x.tipo} ${x.distancia_km}km ${x.duracion_min}min ${x.ritmo_min_km}/km FC${x.fc_media || '?'} RPE${x.rpe || '?'} ${x.notas}`).join('\n')}
+
+SEMANAS Y MÁXIMO DE KM DE RUNNING QUE PUEDES PLANIFICAR EN CADA UNA (suma de tus sesiones; no lo superes):
+${semanas.map(s => `- ${s.lunes} a ${s.domingo}: máx. ${s.quedan} km · ${s.tipo}${s.carrera ? ` (carrera el ${s.carrera}: ya está en el plan, NO la incluyas; sus km no cuentan)` : ''}`).join('\n')}
+
+REGLAS:
+- Solo martes (rodaje Z2), jueves (calidad) y domingo (tirada), entre ${m.desde} y ${m.hasta}. ${resp.tiempo === 'dos' ? 'Solo 2 sesiones por semana: jueves y domingo.' : 'Las 3 sesiones cada semana.'}${resp.tiempo === 'cortos' ? ' Martes y jueves: máximo 45 minutos en total.' : ''}
+- ${resp.molestia === 'limita' ? 'Molestia que limita: SOLO rodajes Z2 suaves y cortos. Nada de series, umbral, progresivos ni cambios de ritmo.' : 'Alrededor del 80 % suave (Z2, alerta FC 148–152 ppm) y 20 % calidad; ritmos de calidad según mis entrenos reales y el objetivo. En semanas de descarga o recuperación, calidad mínima o ninguna.'}
+- ${carreras.length ? 'Semana de carrera sin tirada; tras la carrera, 48–72 h antes de volver a la calidad.' : 'La tirada crece de forma progresiva.'}
+- "detalle" empieza SIEMPRE por los km totales de la sesión con ese formato exacto, "8.0 km totales · …" (calentamiento y enfriamiento incluidos), y sigue con los bloques, ritmos en min/km y la alerta para el Xiaomi Watch 2. Sin comas ni barras verticales. No pongas km en "sesion".
+- Sin consejos médicos.
+Responde SOLO JSON:
+{"resumen":"máx 2 frases: enfoque del mes y cómo responde a mi encuesta","fase":"máx 12 palabras","sesiones":[{"fecha":"AAAA-MM-DD","sesion":"rodaje Z2","detalle":"8.0 km totales · Z2 a 6:50–7:10/km · alerta FC 150 ppm"}]}`;
+}
+async function crearPlanMes(m, resp) {
+  const p = perfil(), { fecha: hoy } = ahora(), plan = planRows(), entrenos = csv('entrenos').rows;
+  // Carreras del rango: las que ya están en el plan y las del perfil (si falta su fila, se añade).
+  const enRango = f => f >= m.desde && f <= m.hasta, texto = s => limpio(s).replace(/\|/g, '/');
+  const delPlan = plan.filter(x => /competici/.test(norm(x.sesion))).map(x => x.fecha);
+  const delPerfil = [[p.fecha_previa, p.carrera_previa], [p.fecha_objetivo, p.objetivo_carrera]].filter(([f, n]) => /^\d{4}-\d{2}-\d{2}$/.test(f || '') && n);
+  const carreras = [...new Set([...delPlan, ...delPerfil.map(x => x[0])])];
+  const filasCarrera = delPerfil.filter(([f]) => enRango(f) && !delPlan.includes(f)).map(([f, n]) => ({ fecha: f, dia: DIAS[dow(f)], sesion: 'competicion', detalle: texto(n) }));
+  const semanas = RG.semanasMes({ entrenos, desde: m.desde, hasta: m.hasta, resp, carreras });
+  const prompt = promptMes(m, resp, semanas, carreras.filter(enRango));
+  // El plan solo se escribe si cumple fechas, días y km máximos; si no, se pide una corrección (una vez).
+  let out, filas, errores = [];
+  for (let i = 0; i < 2; i++) {
+    out = await geminiJSON(i ? `${prompt}\n\nTu respuesta anterior NO valía. Corrige y devuelve el plan completo:\n- ${errores.join('\n- ')}\nRespuesta anterior: ${JSON.stringify(out.sesiones || [])}` : prompt, null, null, { largo: true });
+    filas = (Array.isArray(out.sesiones) ? out.sesiones : []).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s?.fecha) && s.sesion && !carreras.includes(s.fecha))
+      .map(s => ({ fecha: s.fecha, dia: DIAS[dow(s.fecha)], sesion: texto(s.sesion), detalle: texto(s.detalle) }));
+    errores = RG.erroresMes(filas, { ...m, semanas, resp });
+    if (!errores.length) break;
+  }
+  if (errores.length) throw new Error('El plan generado no cumplía los límites de carga: no he cambiado nada. Inténtalo de nuevo');
+  const fuerza = RG.fuerzaMes({ plan, desde: m.desde, hasta: m.hasta, semanas, rutinas: D.rutinas?.text, resp, carreras });
+  const resumen = texto(out.resumen), fase = `${nombreMes(m.sig)} ${m.sig.slice(0, 4)}: ${texto(out.fase)}`;
+  let previo = '', nuevo = '';
+  await modify('plan', t => {
+    previo = t;
+    return (nuevo = RG.implantarMes(t, { ...m, hoy, fase, motivo: `plan de ${nombreMes(m.sig)} tras la encuesta de cierre. ${resumen}`, filas: [...filas, ...fuerza, ...filasCarrera] }));
+  }, `plan de ${m.sig} tras la encuesta de cierre`);
+  const r = k => MES_PREG.find(q => q[0] === k)[2].find(x => x[0] === resp[k])[1];
+  const bloque = [`## Cierre del bloque ${m.mes} <!-- ref:mes-${m.mes} -->`,
+    `**Encuesta (${hoy}):** carga: ${r('carga')} · molestia: ${r('molestia')}${resp.donde ? ` (${resp.donde})` : ''} · disponibilidad: ${r('tiempo')}${resp.extra ? ` · comentario: ${resp.extra}` : ''}`,
+    `**Plan de ${nombreMes(m.sig)} implantado (${m.desde} a ${m.hasta}):** ${resumen}`].join('\n');
+  await modify('analisis', t => t.replace(/\n*$/, '\n\n') + bloque + '\n', `cierre del bloque ${m.mes}`);
+  return { previo, nuevo, bloque, resumen, semanas };
+}
+function verMesCreado(m, x) {
+  const filas = planRows().filter(f => f.fecha >= m.desde && f.fecha <= m.hasta && esSesion(f));
+  const cerrar = abrirCapa(null, 'im-rev', `
+    <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
+    <div class="im-content">
+      <div class="im-hero"><span class="sym big">${ic('calendario')}</span><b class="im-km cap mes-tit">${nombreMes(m.sig)}</b>
+        <span class="im-sub">Plan implantado · ${filas.length} sesiones de running</span></div>
+      <p class="im-diag">${esc(x.resumen)}</p>
+      ${x.semanas.map(s => {
+        const fs = filas.filter(f => f.fecha >= s.lunes && f.fecha <= s.domingo);
+        return fs.length ? `<section class="im-sec plan"><h4>${ic('calendario')} ${ddmm(s.lunes)} – ${ddmm(s.domingo)} · ${s.tipo}</h4>
+          ${fs.map(f => `<div class="im-item im-prop"><span class="im-day">${esc(f.dia)} ${+f.fecha.slice(8)}</span><span><b>${esc(f.sesion)}</b><br><small>${esc(f.detalle)}</small></span></div>`).join('')}</section>` : '';
+      }).join('')}
+      <button class="im-btn" id="mes-ok">Empezar ${nombreMes(m.sig)}</button>
+      <div class="im-links"><button class="im-link" id="mes-undo">Deshacer y volver al plan anterior</button></div>
+    </div>`);
+  $('#inmersion').scrollTop = 0;
+  render();
+  $('#mes-ok').addEventListener('click', cerrar);
+  $('#mes-undo').addEventListener('click', async () => {
+    const b = $('#mes-undo'); b.disabled = true;
+    try {
+      await modify('plan', t => { if (t.trim() !== x.nuevo.trim()) throw new Error('El plan ha cambiado desde entonces: no lo piso'); return x.previo; }, `deshace el plan de ${m.sig}`);
+      await modify('analisis', t => t.replace(x.bloque, '').replace(/\n{3,}/g, '\n\n'), `reabre el cierre de ${m.mes}`);
+      toast('Plan anterior recuperado ✓'); cerrar(); render();
+    } catch (err) { toast(err.message); b.disabled = false; }
+  });
 }
 
 // Test de carga antes de la tirada: tres notas 0–10; manda la peor. Se guarda en el plan y en el registro de ajustes.
@@ -1512,10 +1660,13 @@ function rutinas() {
 // Pestaña Fuerza con la misma estructura que Running:
 //  semana · logro del día (rutina o actividad de Strava) · análisis (qué ganas / qué pierdes) · próximas sesiones en tarjeta
 //  · entrenar con temporizador · otra actividad (Strava) · mis rutinas · historial.
-// Día que se muestra: el elegido en la semana; si no, hoy o ayer (lo último hecho).
+// Día que se muestra: el elegido en la semana; si no, lo último hecho hasta 12 h antes de la siguiente sesión de fuerza.
 function diaFuerzaVer(hoy, fz) {
   if (fuerzaSel) return fuerzaSel;
-  return fz.filter(s => !pendienteFz(s) && s.fecha <= hoy && s.fecha >= addDays(hoy, -1)).map(s => s.fecha).sort().at(-1) || hoy;
+  const ult = fz.filter(s => !pendienteFz(s) && s.fecha <= hoy).sort((a, b) => a.fecha.localeCompare(b.fecha)).at(-1);
+  if (!ult) return hoy;
+  const cubre = fechaPlanFz(ult) > ult.fecha ? fechaPlanFz(ult) : ult.fecha;   // si sustituye a la del día siguiente, esa ya está hecha
+  return ult.fecha === hoy || vigente(cubre, planRows().filter(esFuerza)) ? ult.fecha : hoy;
 }
 // Resumen de un día: actividad principal (la que cuenta como la fuerza) y minutos de esa misma actividad.
 function logroFuerza(fz, d) {
@@ -1540,12 +1691,10 @@ function renderFuerza(hoy) {
   $('#v-fuerza').innerHTML = `
     ${semanaHTML(hoy)}
     ${lg ? `<button class="logro fz-logro ${cambio ? 'fz-otra' : ''}" id="fz-logro">
-        <span class="logro-tag">${ICO.medalla}${dVer === hoy ? 'Logro del día' : dVer === addDays(hoy, -1) ? 'Logro de ayer' : `Logro · ${diaMes(dVer)}`}</span>
+        <span class="logro-tag">${ICO.medalla}${tagLogro(dVer, hoy)}</span>
         <span class="sym big">${cambio ? ICO.balon : MINI.fuerza}</span>
         <b class="logro-km cap" style="font-size:38px">${esc(lg.s.rutina)}</b>
-        <span class="logro-val">${lg.min}'${lg.n > 1 ? ` en ${lg.n} sesiones` : ''}${lg.s.fc_media ? ` · ${esc(lg.s.fc_media)} ppm` : ''}${lg.s.rpe ? ` · RPE ${esc(lg.s.rpe)}` : ''}</span>
-        <span class="logro-tot">${cambio ? `${lg.v.estado === 'parcial' ? '◐' : '✓'} ${ESTADO_FZ[lg.v.estado][1]}${lg.v.prevista ? ` · en lugar de ${esc(lg.v.prevista)}` : ''}` : 'Fuerza completada'}</span>
-        <span class="tap-hint">${cambio ? 'Toca para ver lo que ganas y lo que pierdes' : 'Toca para ver el detalle'}</span></button>` : ''}
+        <span class="tap-hint">Toca para ver análisis</span></button>` : ''}
     ${lg && sig ? `<button class="btn-negro" id="fz-prox"><span class="bn-sym fz">${SIMBOLO.fuerza}</span>
         <span class="grow"><b>Próximas sesiones</b><small>${cuando(sig.fecha)} · ${esc(sig.sesion)}</small></span><span class="bn-arrow">›</span></button>`
       : sel ? `<p class="sec-title">${sel.fecha === hoy ? 'Hoy' : 'Próxima sesión de fuerza'}</p>
@@ -1576,7 +1725,7 @@ function verLogroFuerza(ev, lg, d) {
     <button class="im-close" id="im-close" aria-label="Cerrar">${ICON_X}</button>
     <div class="im-content">
       <div class="im-hero"><span class="sym big">${cambio ? ICO.balon : SIMBOLO.fuerza}</span><b class="im-km cap" style="font-size:40px">${esc(lg.s.rutina)}</b>
-        <span class="im-sub">${DIAS_LARGOS[dow(d)]} ${diaMes(d)} · ${lg.min}'${lg.n > 1 ? ` en ${lg.n} sesiones` : ''}</span></div>
+        <span class="im-sub">${DIAS_LARGOS[dow(d)]} ${diaMes(d)} · ${lg.min}'${lg.n > 1 ? ` en ${lg.n} sesiones` : ''}${lg.s.fc_media ? ` · ${esc(lg.s.fc_media)} ppm` : ''}${lg.s.rpe ? ` · RPE ${esc(lg.s.rpe)}` : ''}</span></div>
       ${cambio ? cambioHTML(lg.s, v) : `<section class="im-sec ok"><h4>${ic('check')} Fuerza completada</h4>
         <div class="im-item">${ic('check')}<span>${esc(lg.s.duracion_min)}'${lg.s.rpe ? ` · RPE ${esc(lg.s.rpe)}` : ''}${lg.s.notas ? ` · ${esc(lg.s.notas)}` : ''}</span></div></section>`}
     </div>`);
@@ -2273,19 +2422,16 @@ const SIMBOLO = {
   carrera: '<svg viewBox="0 0 48 48" class="sym-svg"><path class="ln" d="M16 4l8 14 8-14"/><circle class="ln" cx="24" cy="30" r="11"/><path d="M24 23l2 5h5l-4 3 1.5 5-4.5-3-4.5 3 1.5-5-4-3h5z"/></svg>',
 };
 
-function logroHTML(e, a, fallo) {
+function logroHTML(e, a, fallo, hoy, reciente) {
   const t = tipoSesion(`${e.tipo} ${e.notas}`);
-  // Solo el resumen; ritmo, FC, puntos fuertes y mejoras aparecen al tocar la tarjeta.
+  // Solo qué has hecho: el resumen y el análisis aparecen al tocar la tarjeta.
   return `<button class="logro t-${t} ${a ? valClase(a) : ''}" id="logro">
-    <span class="logro-tag">${ICO.medalla}Logro del día</span>
+    <span class="logro-tag">${ICO.medalla}${tagLogro(e.fecha, hoy)}</span>
     <span class="sym big">${SIMBOLO[t]}</span>
     ${(() => { const rs = resumenSeries(e); return rs
-      ? `<b class="logro-km">${rs.ritmo}<small>/km de serie</small></b><span class="logro-tot">${rs.n} series · ${kmTxt(e.distancia_km)} km en total</span>`
+      ? `<b class="logro-km">${rs.ritmo}<small>/km de serie</small></b>`
       : '<b class="logro-km"><span id="logro-km">0</span><small>km</small></b>'; })()}
-    ${a ? `<span class="logro-val">${valIcon(a)} ${esc(tituloAn(a))}</span><span class="tap-hint">Toca para ver el análisis</span>`
-    : !cfg.gemini ? `<span class="logro-val">${ICO.llave}Añade la clave de Gemini para el análisis</span>`
-    : fallo ? `<span class="logro-val">${ICO.aviso}${esc(fallo)} · <u>Reintentar</u></span>`
-    : '<span class="logro-val"><i class="spinner"></i> Analizando tu sesión…</span>'}
+    <span class="tap-hint">${a || !reciente || !cfg.gemini ? 'Toca para ver análisis' : fallo ? 'Análisis pendiente · toca para reintentar' : '<i class="spinner"></i> Preparando el análisis…'}</span>
   </button>`;
 }
 
@@ -3270,12 +3416,12 @@ function variantes(model, conImagen) {
   const piensa = v3 ? [nivel, presupuesto] : [presupuesto, nivel];
   return [{ ...json, ...piensa[0], ...media }, { ...json, ...piensa[1], ...media }, { ...json, ...piensa[0] }, json, {}];
 }
-async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo } = {}) {
+async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo, largo } = {}) {
   if (!cfg.gemini) throw new Error('Añade tu clave gratuita de Gemini en Ajustes');
   if (topeAlcanzado()) throw new Error(`Tope de gasto de Gemini alcanzado este mes (${eur(gastoMes())} de ${eur(topeGemini())}). Se reinicia el día 1; puedes subirlo en Ajustes.`);
   const parts = [{ text: prompt }];
   if (dataUrl) parts.push({ inline_data: { mime_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
-  const LIMITE = dataUrl ? 25000 : 15000, COBERTURA = dataUrl ? 7000 : 4000;
+  const LIMITE = largo ? 60000 : dataUrl ? 25000 : 15000, COBERTURA = largo ? 20000 : dataUrl ? 7000 : 4000;   // largo = respuesta extensa (plan de un mes)
   const todos = await modelosGemini();
   // Primero los que no están en reposo, del más rápido al más lento; si lo están todos, se prueban igual (el que antes se libera, primero).
   const libres = todos.filter(m => !enReposo(m)).map((m, i) => [m, coste(m, i)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
@@ -3292,11 +3438,11 @@ async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo } = {}) {
     try {
       r = await fetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.gemini)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
-        body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 4096, ...vars[v] } }),
+        body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.2, maxOutputTokens: largo ? 8192 : 4096, ...vars[v] } }),
       });
     } catch (e) {
       if (e.name === 'AbortError') {
-        if (caducado) { anotarLatencia(model, LIMITE * 1.5); throw { msg: `${corto}: sin respuesta en ${LIMITE / 1000} s` }; }
+        if (caducado) { if (!largo) anotarLatencia(model, LIMITE * 1.5); throw { msg: `${corto}: sin respuesta en ${LIMITE / 1000} s` }; }
         throw { msg: '' };
       }
       throw { fatal: new Error('Sin conexión con Gemini') };
@@ -3305,7 +3451,7 @@ async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo } = {}) {
       const j = await r.json().catch(() => ({}));
       const txt = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
       anotarGasto(model, j.usageMetadata);
-      try { const out = extraerJSON(txt); anotarLatencia(model, Date.now() - t0); return out; }
+      try { const out = extraerJSON(txt); if (!largo) anotarLatencia(model, Date.now() - t0); return out; }
       catch { throw { msg: `${corto}: respuesta no válida` }; }
     }
     const err = await r.json().catch(() => ({})), msg = err?.error?.message || '';
@@ -3597,6 +3743,57 @@ function vistaCierre(fechaPasada, alGuardar) {
       const n = nutriDia(fecha), bal = Math.round(n.t.kcal - n.gasto);
       toast(`Día cerrado · ${bal < 0 ? 'déficit' : 'superávit'} ${fmt(Math.abs(bal))} kcal`);
     } catch (e) { toast(e.message); }
+  });
+}
+
+// Día pasado sin datos: total consumido, gastado y pasos → balance del día, que entra en la semana y el mes.
+// Lo consumido se guarda como una sola fila de comidas ("total del día") y lo gastado como kcal activas (total − TMB).
+function vistaDiaManual(fecha, alGuardar) {
+  const { tmb } = nutriDia(fecha);
+  let soloActivas = false;
+  $('#sheet-title').textContent = `Completar el ${DIAS[dow(fecha)]} ${diaMes(fecha)}`;
+  $('#sheet-body').innerHTML = `<div class="stack">
+    <p class="muted">No hay nada registrado ese día. Con estos tres datos calculo el balance y lo sumo a la semana.</p>
+    <label class="dm-lbl">Consumidas<div class="big-input"><input id="dm-in" type="number" inputmode="numeric" placeholder="2200"><span>kcal</span></div></label>
+    <label class="dm-lbl">Gastadas<div class="big-input"><input id="dm-out" type="number" inputmode="numeric" placeholder="2700"><span>kcal</span></div></label>
+    <div class="chips"><button class="chip on" data-dm="0">Gasto total del día</button><button class="chip" data-dm="1">Solo activas (reloj)</button></div>
+    <label class="dm-lbl">Pasos<div class="big-input"><input id="dm-pasos" type="number" inputmode="numeric" placeholder="12000"><span>pasos</span></div></label>
+    <p class="dm-res" id="dm-res"></p>
+    <button class="btn primary" id="dm-ok">Cerrar el día</button></div>`;
+  const leer = () => {
+    const kcal = Math.round(num($('#dm-in').value)), x = Math.round(num($('#dm-out').value));
+    return { kcal, x, gasto: soloActivas ? tmb + x : x, pasos: Math.max(0, Math.round(num($('#dm-pasos').value))) };
+  };
+  const falla = d => (!(d.kcal > 0) ? 'Indica las kcal consumidas' : !(d.x > 0) ? 'Indica las kcal gastadas'
+    : d.gasto < tmb ? `Indica un gasto de al menos ${fmt(tmb)} kcal (tu metabolismo) o marca «Solo activas»` : '');
+  const pinta = () => {
+    const d = leer(), bal = d.kcal - d.gasto;
+    $('#dm-ok').disabled = false;
+    $('#dm-res').className = `dm-res ${falla(d) ? '' : bal < 0 ? 'def' : 'sup'}`;
+    $('#dm-res').innerHTML = !(d.kcal && d.x) ? '' : falla(d) ? esc(falla(d))
+      : `<b>${bal < 0 ? 'Déficit' : 'Superávit'} ${kcalTxt(bal)} kcal</b> · ${fmt(d.kcal)} consumidas − ${fmt(d.gasto)} gastadas${soloActivas ? ` (${fmt(tmb)} + ${fmt(d.x)})` : ''}`;
+  };
+  ['#dm-in', '#dm-out'].forEach(s => $(s).addEventListener('input', pinta));
+  $$('[data-dm]').forEach(b => b.addEventListener('click', () => {
+    soloActivas = b.dataset.dm === '1';
+    $$('[data-dm]').forEach(x => x.classList.toggle('on', x === b));
+    $('#dm-out').placeholder = soloActivas ? '800' : '2700';
+    pinta();
+  }));
+  $('#dm-ok').addEventListener('click', async () => {
+    const d = leer(), mal = falla(d), b = $('#dm-ok');
+    if (mal) return toast(mal);
+    b.disabled = true; b.innerHTML = '<i class="spinner"></i> Guardando…';
+    try {
+      const { header } = csv('comidas'), linea = toLine(header, { fecha, hora: '', comida: 'total', alimento: 'total del día', kcal: d.kcal, fuente: 'manual' });
+      // Si se repite tras un fallo a medias, sustituye el total anterior en vez de duplicarlo.
+      await modify('comidas', t => t.split('\n').filter(l => !l.startsWith(`${fecha},,total,`)).join('\n').replace(/\n*$/, '\n') + linea + '\n', `total del día ${fecha}`);
+      await upsert('actividad', fecha, `${fecha},${d.pasos},${d.gasto - tmb}`, `cierre ${fecha}`);
+      cerrarSheet(); render(); alGuardar?.();
+      if (!celebrados.has(refNutri(fecha))) celebrarNutri(fecha);
+      const bal = d.kcal - d.gasto;
+      toast(`Día cerrado · ${bal < 0 ? 'déficit' : 'superávit'} ${fmt(Math.abs(bal))} kcal`);
+    } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Cerrar el día'; }
   });
 }
 
@@ -3902,7 +4099,7 @@ function celebrarNutri(f, alFin) {
     tarjeta: `<span class="vic-tag vic-pieza" style="--i:0">${f === ahora().fecha ? 'Día cerrado' : `${DIAS[dow(f)]} ${diaMes(f)} cerrado`}</span>
       <b class="vic-big vic-pieza" style="--i:1"><span data-contar="${Math.abs(bal)}" data-pre="${def ? '−' : '+'}">0</span><small>kcal</small></b>
       <span class="vic-sub vic-pieza" style="--i:2">${def ? `≈ ${(Math.abs(bal) / 7700).toFixed(2).replace('.', ',')} kg de grasa` : 'Mañana compensa con un día más ligero'}</span>
-      <div class="vic-stats">${piezas([['Ingesta', `${fmt(n.t.kcal)} kcal`], ['Gasto', `${fmt(n.gasto)} kcal`], n.act?.pasos && ['Pasos', fmt(num(n.act.pasos))], ['Proteína', `${Math.round(n.t.P)} g`]])}</div>`,
+      <div class="vic-stats">${piezas([['Ingesta', `${fmt(n.t.kcal)} kcal`], ['Gasto', `${fmt(n.gasto)} kcal`], n.act?.pasos && ['Pasos', fmt(num(n.act.pasos))], n.t.P > 0 && ['Proteína', `${Math.round(n.t.P)} g`]])}</div>`,
   });
 }
 

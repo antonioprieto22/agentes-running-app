@@ -328,8 +328,128 @@
   const revisionToca = ({ entrenos, lunes, hoy }) =>
     hoy > addDays(lunes, 6) || entrenos.filter(e => e.fecha >= lunes && e.fecha <= addDays(lunes, 6)).length >= 3;
 
+
+  // ---------- Tarjeta principal: la última actividad hecha manda en pantalla hasta 12 h antes de la siguiente ----------
+  // siguientes = fechas del plan de ese tipo (running o fuerza); hora = hora habitual de entreno; ahora = "AAAA-MM-DD HH:MM".
+  function logroVigente({ fecha, siguientes, hora = '14:00', ahora }) {
+    const sig = siguientes.filter(f => f > fecha).sort()[0];
+    return !sig || ts(ahora.replace(' ', 'T')) < ts(`${sig}T${hora}`) - 12 * 36e5;
+  }
+
+  // ---------- Cierre del bloque mensual: encuesta → plan del mes siguiente ----------
+  const mesMas = (m, n) => { const d = new Date(m + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+  const finMes = m => addDays(mesMas(m, 1) + '-01', -1);
+  const dowDe = f => new Date(f + 'T00:00:00Z').getUTCDay();
+  const DIA3 = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+  const esCompeticion = x => /competici/.test(norm(x.sesion));
+  // ¿Hay un mes terminado sin cerrar? Termina con su última sesión de running prevista (o al acabar el mes) y se puede cerrar
+  // hasta el día 15 del siguiente. Devuelve { mes, sig, desde, hasta } o null.
+  function mesPorCerrar({ plan, entrenos, hoy, objetivo, cerrados = [] }) {
+    const actual = hoy.slice(0, 7), hechoHoy = entrenos.some(e => e.fecha === hoy);
+    for (const mes of [actual, mesMas(actual, -1)]) {
+      if (cerrados.includes(mes)) return null;
+      const delMes = entrenos.filter(e => e.fecha.startsWith(mes));
+      if (delMes.length < 3) continue;
+      if (mes === actual) {
+        const ult = plan.filter(x => x.fecha.startsWith(mes) && esRunPlan(x)).map(x => x.fecha).sort().at(-1);
+        if (!ult || addDays(hoy, 7) <= finMes(mes) || !(ult < hoy || (ult === hoy && hechoHoy))) continue;
+      } else if (+hoy.slice(8) > 15) continue;
+      const sig = mesMas(mes, 1), libre = hechoHoy ? addDays(hoy, 1) : hoy;
+      const desde = libre > sig + '-01' ? libre : sig + '-01';
+      const hasta = objetivo && objetivo >= desde && objetivo < finMes(sig) ? objetivo : finMes(sig);
+      return objetivo && desde > objetivo ? null : { mes, sig, desde, hasta };
+    }
+    return null;
+  }
+  // Tope de km por semana del mes nuevo según las respuestas. Parte de la mejor de las 4 últimas semanas completas.
+  // resp = { carga: ganas|justa|cansado|limite, molestia: no|leve|limita }. La semana de carrera no cuenta los km de la carrera.
+  function semanasMes({ entrenos, desde, hasta, resp, carreras = [] }) {
+    const kmDeSemana = l => entrenos.filter(e => e.fecha >= l && e.fecha <= addDays(l, 6)).reduce((s, e) => s + num(e.distancia_km), 0);
+    const l0 = lunes(desde), r = x => Math.round(x * 10) / 10;
+    let nivel = Math.max(10, ...[1, 2, 3, 4].map(k => kmDeSemana(addDays(l0, -7 * k))));
+    const sube = resp.molestia === 'limita' ? 1 : Math.min({ ganas: 1.1, justa: 1.07, cansado: 1.05, limite: 1 }[resp.carga] ?? 1.05, resp.molestia === 'leve' ? 1.05 : 2);
+    const inicio = Math.min({ cansado: 0.8, limite: 0.7 }[resp.carga] ?? 1, { leve: 0.9, limita: 0.6 }[resp.molestia] ?? 1);
+    const out = [];
+    let seguidas = 0;
+    for (let l = l0, i = 0; l <= hasta; l = addDays(l, 7), i++) {
+      const dom = addDays(l, 6), carrera = carreras.find(f => f >= l && f <= dom), tras = carreras.some(f => f >= addDays(l, -7) && f < l);
+      let tope, tipo;
+      if (carrera) { tope = nivel * 0.6; tipo = 'carrera'; seguidas = 0; }
+      else if (tras) { tope = nivel * 0.75; tipo = 'recuperación'; seguidas = 0; }
+      else if (i === 0 && inicio < 1) { tope = nivel * inicio; tipo = 'descarga'; }
+      else if (seguidas === 3) { tope = nivel * 0.75; tipo = 'descarga'; seguidas = 0; }
+      else { nivel *= sube; tope = nivel; tipo = 'carga'; seguidas++; }
+      const hechos = r(kmDeSemana(l));
+      out.push({ lunes: l, domingo: dom, tipo, tope: r(tope), hechos, quedan: r(Math.max(tope - hechos, tope * 0.5)), carrera });
+    }
+    return out;
+  }
+  const CALIDAD_MES = /series|interval|umbral|tempo|fartlek|cuestas|calidad|progresiv|ritmo objetivo|\d\s*[x×]\s*\d/;
+  // Errores de un plan generado (lista vacía = válido): fechas, días de running, km totales y tope de cada semana.
+  function erroresMes(filas, { desde, hasta, semanas, resp }) {
+    const e = [];
+    if (!filas.length) return ['no hay sesiones'];
+    if (new Set(filas.map(x => x.fecha)).size !== filas.length) e.push('hay fechas repetidas');
+    for (const x of filas) {
+      if (x.fecha < desde || x.fecha > hasta) e.push(`${x.fecha} está fuera de ${desde}–${hasta}`);
+      else if (![0, 2, 4].includes(dowDe(x.fecha))) e.push(`${x.fecha} no es martes, jueves ni domingo`);
+      if (esRunPlan(x) && !/^\d+([.,]\d+)? km totales/.test(x.detalle)) e.push(`${x.fecha}: el detalle debe empezar por "X.X km totales"`);
+      if (resp.molestia === 'limita' && esRunPlan(x) && CALIDAD_MES.test(norm(`${x.sesion} ${x.detalle}`))) e.push(`${x.fecha}: sin calidad mientras haya molestia que limita`);
+    }
+    for (const s of semanas) {
+      const km = Math.round(filas.filter(x => esRunPlan(x) && x.fecha >= s.lunes && x.fecha <= s.domingo).reduce((a, x) => a + kmPlan(x), 0) * 10) / 10;
+      if (km > s.quedan * 1.05) e.push(`semana del ${s.lunes}: ${km} km y el máximo es ${s.quedan}`);
+      // Semana entera de carga sin apenas sesiones = respuesta incompleta.
+      if (s.lunes >= desde && s.domingo <= hasta && !s.carrera && filas.filter(x => esRunPlan(x) && x.fecha >= s.lunes && x.fecha <= s.domingo).length < (resp.molestia === 'limita' ? 1 : 2)) e.push(`semana del ${s.lunes}: faltan sesiones`);
+    }
+    return e;
+  }
+  // Ejercicios de una rutina de rutinas.md en el formato de «detalle» del plan.
+  function detalleRutina(txt, nombre) {
+    const sec = (txt || '').split(/^## /m).find(s => norm(s.split('\n')[0]) === norm(nombre));
+    return (sec || '').split('\n').filter(l => /^- /.test(l) && !/^- D[ií]as:/.test(l))
+      .map(l => l.slice(2).replace(/^Formato: (\d+ rondas × \d+ s).*/, '$1').replace(/^Final para rodillas: /, '').replace(/^Finisher: /, 'Finisher ').replace(/,/g, '').trim()).join(' · ');
+  }
+  // Fuerza de los L, X y V que aún no la tengan en el plan (lo ya planificado se respeta).
+  function fuerzaMes({ plan, desde, hasta, semanas, rutinas, resp, carreras = [] }) {
+    const ocupado = new Set(plan.filter(x => /fuerza/.test(norm(x.sesion)) || esCompeticion(x)).map(x => x.fecha)), out = [];
+    const ultima = re => (norm(plan.filter(x => x.fecha < desde || ocupado.has(x.fecha)).map(x => x.sesion).filter(s => re.test(norm(s))).at(-1)).match(/\b([ab])\b/) || [])[1];
+    const sig = { core: ultima(/core [ab]\b/) === 'a' ? 'B' : 'A', full: ultima(/full body [ab]\b/) === 'a' ? 'B' : 'A' };
+    const alterna = k => { const v = sig[k]; sig[k] = v === 'A' ? 'B' : 'A'; return v; };
+    for (let f = desde; f <= hasta; f = addDays(f, 1)) {
+      const d = dowDe(f);
+      if (![1, 3, 5].includes(d) || ocupado.has(f)) continue;
+      const s = semanas.find(x => f >= x.lunes && f <= x.domingo) || {}, fila = (sesion, detalle) => out.push({ fecha: f, dia: DIA3[d], sesion, detalle });
+      if (carreras.includes(addDays(f, 1)) || carreras.includes(addDays(f, 2))) { fila('descanso', 'víspera de carrera'); continue; }
+      if (carreras.includes(addDays(f, -1))) { fila('descanso', 'recuperación tras la carrera · 10 min de movilidad'); continue; }
+      const rut = d === 1 || (d === 3 && s.carrera) ? `core ${alterna('core')}` : d === 3 || resp.molestia === 'limita' ? 'superior + glúteo' : `full body ${alterna('full')}`;
+      const det = detalleRutina(rutinas, rut);
+      const baja = s.tipo && s.tipo !== 'carga';
+      fila(`fuerza ${rut}`, !baja ? det : /^\d+ rondas/.test(det) ? `descarga · ${det.replace(/^\d+ rondas/, '1 ronda')}` : `descarga: 1 serie menos por ejercicio · ${det}`);
+    }
+    return out;
+  }
+  // Implanta el mes en plan.md: sustituye el running del rango, respeta competiciones y la fuerza ya planificada, y actualiza la cabecera.
+  function implantarMes(texto, { desde, hasta, filas, motivo, fase, hoy }) {
+    const RE = /^\|\s*(\d{4}-\d{2}-\d{2})\s*\|/, ls = texto.split('\n'), mapa = new Map();
+    for (const l of ls) {
+      const m = l.match(RE); if (!m) continue;
+      const sesion = l.split('|')[3] || '', enRango = m[1] >= desde && m[1] <= hasta;
+      if (!enRango || /competici|^fuerza/.test(norm(sesion))) mapa.set(m[1], l);
+    }
+    const fija = f => /competici/.test(norm((mapa.get(f) || '').split('|')[3]));
+    for (const x of filas) if (!fija(x.fecha)) mapa.set(x.fecha, `| ${x.fecha} | ${x.dia} | ${x.sesion} | ${x.detalle} |`);
+    const resto = ls.filter(l => !RE.test(l) && !/^Último ajuste/.test(l)).map(l => (/^Fase actual:/.test(l) && fase ? `Fase actual: ${fase}` : l));
+    let i = resto.findIndex(l => /^\|\s*-{3}/.test(l));
+    if (i < 0) { resto.push('', '| fecha | día | sesión | detalle |', '|---|---|---|---|'); i = resto.length - 1; }
+    resto.splice(i + 1, 0, ...[...mapa.keys()].sort().map(k => mapa.get(k)));
+    resto.splice(resto.findIndex(l => l.startsWith('# ')) + 1, 0, `Último ajuste (${hoy}): ${motivo}`);
+    return resto.join('\n');
+  }
+
   g.APEXReglas = {
     kmPlan, balanceSemana, revisionToca,
+    logroVigente, mesPorCerrar, semanasMes, erroresMes, fuerzaMes, implantarMes, mesMas,
     norm, actividadDe, esRutina, valorarSesion, rpePorFc, GRUPO,
     CONFIG, conConfig, MARCA, TEST, nombreNivel, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testCarga, mensajeAjuste, resumenCambio,
     limpiarDetalle, fuerzaASustituir, moverRunning, cambiarFilas,

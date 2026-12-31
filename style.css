@@ -1155,3 +1155,20 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 /* La regla general «svg { width: 22px }» de los iconos encogía la capa de Leaflet donde se dibuja la ruta: aquí manda Leaflet */
 .ruta-mapa svg { width: auto; height: auto; max-width: none; fill: initial; stroke: initial; }
 .ruta-mapa .leaflet-control-attribution { font-size: 10px; }
+
+/* ---------- Completar un día sin datos ---------- */
+.dm-lbl { display: grid; gap: 6px; font-weight: 600; }
+.dm-res { font-size: 14px; color: var(--muted); min-height: 1.4em; }
+.dm-res.def b { color: var(--good); }
+.dm-res.sup b { color: var(--bad); }
+
+/* ---------- Cierre del bloque mensual ---------- */
+.mes-chip { border: 1.5px solid var(--acc); }
+.mes-chip .im-ic { color: var(--acc); }
+.mes-ops { margin-top: 0; }
+.mes-ops .pers-op.on { border-color: var(--im); background: color-mix(in srgb, var(--im) 22%, #141416); }
+.mes-txt { width: 100%; padding: 13px 14px; border-radius: var(--r-md); background: #141416; border: 1px solid #2a2a2e; color: #fff; font: inherit; font-size: 16px; }
+.mes-txt[hidden] { display: none; }
+.mes-pie { display: grid; gap: 12px; }
+.im-btn:disabled { opacity: .45; }
+.mes-tit { font-size: 44px; text-transform: capitalize; }
