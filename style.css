@@ -1172,3 +1172,14 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .mes-pie { display: grid; gap: 12px; }
 .im-btn:disabled { opacity: .45; }
 .mes-tit { font-size: 44px; text-transform: capitalize; }
+
+/* ---------- Tarjeta «Próximas sesiones» ---------- */
+.prox-card { background: #0b0b0c; border: 1.5px solid var(--r-acc); }
+.prox-card b.sec-txt { display: inline-block; font-size: 17px; font-weight: 900; color: #fff; }
+.prox-card small { display: block; margin-top: 5px; color: #7d7874; }
+.prox-card.fz { border-color: #6d4bc0; }
+.prox-card.fz .bn-sym { background: var(--f-acc); }
+.prox-card.fz .bn-arrow { color: #8b6fd1; }
+/* Strava: «importada» se puede tocar para descartar */
+.st-desc { min-height: 34px; padding: 6px 11px; font-weight: 700; }
+.st-desc svg { width: 12px; height: 12px; }

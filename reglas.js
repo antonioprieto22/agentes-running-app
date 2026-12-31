@@ -51,6 +51,16 @@
   // Las rutinas de casa (lo que el plan llama "fuerza …").
   const esRutina = texto => ['core', 'superior', 'fullbody', 'comodin', 'piernas', 'movilidad'].includes(actividadDe(texto).id);
 
+  // Fuerza grabada con el reloj: decide qué rutina del plan es. planificada = hay fuerza en el plan ese mismo día.
+  // Devuelve null si la actividad no es fuerza; si lo es, { rutina, sustituye } (sustituye = otro día de fuerza al que cubre).
+  function fuerzaDeStrava({ nombre, tipo, fecha, plan, ocupadas = [] }) {
+    const act = actividadDe(nombre, tipo), deHoy = plan.find(p => p.fecha === fecha && esFuerzaPlan(p));
+    const concreta = esRutina(nombre) && act.id !== 'movilidad';           // el nombre ya dice la rutina ("Core")
+    if (!concreta && act.id !== 'gimnasio' && !(act.id === 'hiit' && deHoy)) return null;
+    const p = deHoy || fuerzaASustituir(plan, fecha, ocupadas);
+    return { rutina: concreta || !p ? act.nombre : rutinaDePlan(p), sustituye: p && !deHoy ? p.fecha : '' };
+  }
+
   const GRUPO = {
     superior: 'tren superior (empuje y tirón)', core: 'core', gluteo: 'glúteo', piernas: 'fuerza de piernas',
     rodillas: 'excéntricos e isométricos para las rodillas', cardio: 'volumen aeróbico',
@@ -450,8 +460,8 @@
   g.APEXReglas = {
     kmPlan, balanceSemana, revisionToca,
     logroVigente, mesPorCerrar, semanasMes, erroresMes, fuerzaMes, implantarMes, mesMas,
-    norm, actividadDe, esRutina, valorarSesion, rpePorFc, GRUPO,
+    norm, actividadDe, esRutina, rutinaDePlan, valorarSesion, rpePorFc, GRUPO,
     CONFIG, conConfig, MARCA, TEST, nombreNivel, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testCarga, mensajeAjuste, resumenCambio,
-    limpiarDetalle, fuerzaASustituir, moverRunning, cambiarFilas,
+    limpiarDetalle, fuerzaASustituir, fuerzaDeStrava, moverRunning, cambiarFilas,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
