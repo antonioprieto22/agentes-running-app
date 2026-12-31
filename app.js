@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.38.0';
+const VERSION = '2.39.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -304,7 +304,7 @@ function render() {
   setTimeout(() => celebrarPendientes(fecha), 350);
 }
 
-const ICON_RUN = '<svg viewBox="0 0 24 24"><circle cx="14" cy="4.5" r="1.8"/><path d="M8 21l3-6 3 2v4M6 12l3-4 4 1 2 4 3 1M11 15l-2-3"/></svg>';
+const ICON_RUN = '<svg viewBox="38 28 340 340"><g class="mo-ico"><path stroke-width="25" d="M219.8 139.3L170.4 165.5L194.8 211.5M219.8 139.3L261.4 176.7L302.4 144.7"/><path stroke-width="32" d="M93.6 298.2L171.5 295.5L200 225L269.4 255.9L258.6 333.2"/><path stroke-width="54" d="M219.8 139.3L200 225"/><circle cx="240.8" cy="72.3" r="31"/></g></svg>';   // silueta de monigote/monigote-corriendo.svg
 const ICON_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
 
@@ -1608,7 +1608,7 @@ const cuentaFz = s => !pendienteFz(s) && valorarFz(s).estado !== 'parcial';   //
 const fzOk = () => memoizar('fzOk', (D.fuerza?.text || '') + (D.plan?.text || ''), () => new Set(fzRows().filter(cuentaFz).flatMap(s => [s.fecha, fechaPlanFz(s)])));
 const ESTADO_FZ = { prevista: ['ok', 'Rutina prevista'], cumple: ['ok', 'Cumple el día'], parcial: ['mid', 'Parcial: no llega'], extra: ['ok', 'Actividad extra'] };
 const MINI = {
-  run: '<svg viewBox="0 0 24 24" class="mini-ico"><circle cx="15" cy="4" r="2" class="f"/><path d="M13.5 7.5l-3 6 3.5 2.5-1.5 5M10.5 13.5l-4 2-2.5-1M7.5 10l3.5-2.5 3.5 1.5 2 3"/></svg>',
+  run: '<svg viewBox="38 28 340 340" class="mini-ico"><g class="mo-ico"><path stroke-width="25" d="M219.8 139.3L170.4 165.5L194.8 211.5M219.8 139.3L261.4 176.7L302.4 144.7"/><path stroke-width="32" d="M93.6 298.2L171.5 295.5L200 225L269.4 255.9L258.6 333.2"/><path stroke-width="54" d="M219.8 139.3L200 225"/><circle cx="240.8" cy="72.3" r="31"/></g></svg>',
   fuerza: '<svg viewBox="0 0 24 24" class="mini-ico"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
 };
 function semanaHTML(hoy) {
@@ -1785,7 +1785,7 @@ let syncEnCurso = false;
 let abrirTrasCelebrar = null;   // ref de la carrera recién sincronizada: tras su celebración se abre analizada
 const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando la conexión'], [/sincronizar/i, 'Importando de Strava'], [/guardar|commit|push|post/i, 'Guardando tus actividades']];
 // ---------- Pantallas de carga APEX (una animación por sección, con la tipografía del logo) ----------
-// El monigote blanco es siempre el protagonista, sobre caja negra y en el centro de la pantalla.
+// El monigote de monigote/ es siempre el protagonista, sobre caja negra y en el centro de la pantalla, con toques de neón: azul (nutrición), naranja (running) y morado (fuerza).
 // Nutrición: en primer plano y de frente se come lo que toca según la comida (CA_COMIDAS); al analizar ('lupa'), de espaldas y pegado a la lupa.
 // Running: calienta mientras guarda o sincroniza ('calienta') y corre con estela mientras analiza ('corre'); al terminar, sale de la pantalla.
 // Fuerza: monta discos en la barra mientras guarda o sincroniza ('monta') y la levanta con mucho esfuerzo mientras analiza ('levanta'); solo al terminar la sube por encima de la cabeza.
@@ -1794,65 +1794,69 @@ const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando 
 // Sin set() avanza solo (curva asintótica hasta ~92 %); con set() muestra el progreso real (p. ej. el sync de GitHub).
 // Comidas vistas de frente en un cuadro de 100×100. come = lo que desaparece · resto = lo que queda (hueso, corazón, envoltorio) · manos = por dónde se agarra · boc = altura hasta la que llega cada bocado, de arriba abajo; el último se lo acaba.
 const CA_COMIDAS = {
-  tostada: { manos: [[7, 76], [93, 76]], boc: [29, 47, 66], come: `<path fill="#a85e24" d="M11 38C3 18 25 7 50 7S97 18 89 38C87 45 85 47 85 54V86Q85 95 76 95H24Q15 95 15 86V54C15 47 13 45 11 38Z"/>
-    <path fill="#f6d08a" d="M20 37C13 22 31 15 50 15S87 22 80 37C78 44 77 47 77 54V81Q77 87 71 87H29Q23 87 23 81V54C23 47 22 44 20 37Z"/><g fill="#e3ab5c"><circle cx="34" cy="34" r="2"/><circle cx="66" cy="30" r="2"/><circle cx="37" cy="70" r="2"/><circle cx="65" cy="74" r="2"/></g><rect x="37" y="42" width="27" height="23" rx="5" fill="#fff3b8" transform="rotate(-10 50 53)"/><path d="M42 48L56 45" stroke="#fff" stroke-width="3" stroke-linecap="round"/>` },
-  pollo: { manos: [[37, 101], [64, 97]], boc: [10, 26, 43], resto: '<g stroke="#fbf1df" fill="#fbf1df"><path d="M50 24V114" stroke-width="13" stroke-linecap="round"/><circle cx="41" cy="121" r="10"/><circle cx="59" cy="121" r="10"/></g>',
-    come: '<path fill="#b85f22" d="M46 -10C18 -10 4 12 12 33C18 48 36 52 41 68Q50 74 59 68C64 54 84 48 89 29C95 6 74 -10 46 -10Z"/><path fill="#d8843c" d="M46 -4C26 -3 14 12 20 30C24 41 38 46 44 58C36 38 32 14 46 -4Z"/><path d="M27 16C29 9 33 5 39 3" fill="none" stroke="#ffd9a3" stroke-width="5" stroke-linecap="round"/>' },
-  manzana: { manos: [[9, 66], [91, 66]], boc: [47, 62, 78], resto: '<path fill="#d3e3ff" stroke="#6f9ff0" stroke-width="2" d="M40 30C45 48 45 76 39 95Q50 101 61 95C55 76 55 48 60 30Q50 37 40 30Z"/><ellipse cx="47" cy="62" rx="2.4" ry="4" fill="#1e3a8a"/><ellipse cx="54" cy="66" rx="2.4" ry="4" fill="#1e3a8a"/><path d="M50 31C50 21 52 14 57 8" fill="none" stroke="#9cc3ff" stroke-width="4.5" stroke-linecap="round"/><path fill="#22b8ff" d="M56 18C61 6 74 4 79 8C74 18 63 20 56 18Z"/>',
-    come: '<path fill="#2f7bff" d="M50 30C37 21 13 23 9 46C5 69 19 95 35 101C42 103 46 100 50 99C54 100 58 103 65 101C81 95 95 69 91 46C87 23 63 21 50 30Z"/><path fill="#1f5fd8" d="M91 46C95 69 81 95 65 101C58 103 54 100 50 99C74 94 84 68 80 32C86 35 90 40 91 46Z"/><path d="M20 50C20 41 25 35 32 34" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="5" stroke-linecap="round"/>' },
-  hamburguesa: { manos: [[3, 62], [97, 62]], boc: [27, 45, 64], come: `<path d="M8 80H92V84Q92 96 78 96H22Q8 96 8 84Z" fill="#d28a38"/><rect x="5" y="66" width="90" height="17" rx="8" fill="#5f3219"/>
-    <path fill="#ffc83d" d="M7 60H93L80 73L67 62H7Z"/><rect x="8" y="54" width="84" height="8" rx="4" fill="#e5483b"/><path fill="none" stroke="#57c255" stroke-width="7" stroke-linecap="round" d="M8 52q7 7 14 0t14 0 14 0 14 0 14 0 14 0"/>
-    <path fill="#e39c45" d="M7 48C7 18 28 5 50 5S93 18 93 48Z"/><path d="M19 34C22 23 30 17 39 14" fill="none" stroke="#ffd596" stroke-width="5" stroke-linecap="round"/><g fill="#fff3d6"><ellipse cx="47" cy="16" rx="3.4" ry="2.2"/><ellipse cx="64" cy="20" rx="3.4" ry="2.2"/><ellipse cx="55" cy="30" rx="3.4" ry="2.2"/><ellipse cx="75" cy="34" rx="3.4" ry="2.2"/><ellipse cx="37" cy="33" rx="3.4" ry="2.2"/></g>` },
-  barrita: { manos: [[35, 82], [66, 86]], boc: [11, 27, 43], encima: true, come: '<rect x="30" y="-4" width="40" height="80" rx="8" fill="#7d4a27"/><path d="M36 2V60" stroke="#a56a3c" stroke-width="4" stroke-linecap="round"/><g fill="#edcb92"><circle cx="45" cy="8" r="3.6"/><circle cx="60" cy="17" r="4"/><circle cx="46" cy="28" r="3.8"/><circle cx="61" cy="38" r="3.6"/><circle cx="47" cy="46" r="3.6"/><circle cx="62" cy="3" r="2.8"/></g>',
-    resto: '<path fill="#2f7bff" d="M27 54L32 48L38 54L44 48L50 54L56 48L62 54L68 48L73 54V104L68 98L62 104L56 98L50 104L44 98L38 104L32 98L27 104Z"/><path fill="#5b98ff" d="M31 56H37V96H31Z"/><path fill="#fff" d="M54 58L42 78H50L46 93L60 73H52Z"/>' },
+  tostada: { mano: 90, boc: [29, 47, 66], come: '<path class="n" d="M12 38C4 18 26 8 50 8S96 18 88 38C86 45 84 47 84 54V86Q84 94 76 94H24Q16 94 16 86V54C16 47 14 45 12 38Z"/><path class="c" d="M37 44H61V66H37Z"/><path class="f" d="M30 26H34M64 24H68M30 80H34M66 78H70"/>' },
+  pollo: { mano: 108, boc: [10, 26, 43], resto: '<path class="n" d="M44 40V104C32 100 28 116 38 119C38 130 50 130 50 122C50 130 62 130 62 119C72 116 68 100 56 104V40Z"/>',
+    come: '<path class="n" d="M46 -10C18 -10 4 12 12 33C18 48 36 52 41 68Q50 74 59 68C64 54 84 48 89 29C95 6 74 -10 46 -10Z"/><path class="f" d="M27 20C29 10 35 5 43 3"/>' },
+  manzana: { mano: 98, boc: [47, 62, 78], resto: '<path class="n" d="M38 32C45 48 45 78 38 94Q50 101 62 94C55 78 55 48 62 32Q50 38 38 32Z"/><path class="f" d="M50 58V66"/><path class="n" d="M50 31C50 21 52 14 57 8"/>',
+    come: '<path class="n" d="M50 30C37 21 13 23 9 46C5 69 19 95 35 101C42 103 46 100 50 99C54 100 58 103 65 101C81 95 95 69 91 46C87 23 63 21 50 30Z"/><path class="f" d="M22 52C22 43 27 38 34 36"/>' },
+  hamburguesa: { mano: 92, boc: [27, 45, 64], come: '<path class="n" d="M9 78H91V84Q91 95 78 95H22Q9 95 9 84Z"/><path class="c" d="M10 68H90"/><path class="f" d="M8 56q7 7 14 0t14 0 14 0 14 0 14 0 14 0"/><path class="n" d="M8 46C8 18 28 6 50 6S92 18 92 46Z"/><path class="f" d="M38 22H42M58 20H62M50 33H54M70 32H74"/>' },
+  barrita: { mano: 98, boc: [11, 27, 43], encima: true, come: '<path class="n" d="M31 -4H69V76H31Z"/><path class="f" d="M43 10H46M56 20H59M43 32H46M56 42H59"/>',
+    resto: '<path class="n" d="M27 54L32 48L38 54L44 48L50 54L56 48L62 54L68 48L73 54V104L68 98L62 104L56 98L50 104L44 98L38 104L32 98L27 104Z"/><path class="f" d="M54 62L45 76H55L47 90"/>' },
 };
 const CA_PLATO = { desayuno: 'tostada', almuerzo: 'pollo', comida: 'pollo', merienda: 'manzana', cena: 'hamburguesa', snack: 'barrita' };
-// Brazo o pierna de dos tramos: punto del codo entre a y b (l = largo de cada tramo, s = lado hacia el que dobla).
-const caCodo = ([ax, ay], [bx, by], l, s = 1) => {
-  const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, h = Math.sqrt(Math.max(0, l * l - d * d / 4));
-  return [(ax + bx) / 2 - dy / d * h * s, (ay + by) / 2 + dx / d * h * s];
-};
-// Extremidad del monigote en primer plano: trazo grueso blanco con borde oscuro, para que se distinga sobre el cuerpo.
-const caMiembro = (g, ...p) => { const d = 'M' + p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L'); return `<path class="ca-bo" stroke-width="${g + 6}" d="${d}"/><path class="ca-bl" stroke-width="${g}" d="${d}"/>`; };
-// --- Monigote de cuerpo entero (running) ---
-// Postura: an = medio ancho de hombros · inc = inclinación del tronco · br/pi = [izq, der] con ángulos [tramo 1, tramo 2] en grados
-// (0 = hacia abajo, + = hacia la derecha de la pantalla) · y = altura extra (saltos).
+// ---------- El personaje: monigote/ (de-pie.svg y corriendo.svg) ----------
+// Medidas y grosores copiados de esos SVG. Pictograma plano de un color (currentColor), sin cara, manos, pies ni contornos: no rediseñarlo (monigote/monigote-estilo.md).
+// El color de cada apartado va en lo que le rodea (neón), nunca en el cuerpo.
+// Postura: an = 1 de frente, 0 de perfil · inc = inclinación del tronco · cabeza = giro extra de la cabeza · br/pi = [atrás, delante] con ángulos [tramo 1, tramo 2]
+// en grados (0 = hacia abajo, + = hacia la derecha) · cad = cadera [x, y]; con «suelo», la y sale del pie más bajo · y = salto · manos/codo = manos en un punto fijo.
+const MO = { cabeza: 31, cuello: 70.2, torso: 88, brazo: [56, 52], pierna: [76, 78] };
 const caPunto = ([x, y], g, l) => [x + Math.sin(g * Math.PI / 180) * l, y + Math.cos(g * Math.PI / 180) * l];
-function caHuesos(P, cx, suelo) {
-  const lado = s => [cx + s * P.an * 0.5, 0], pi = P.pi.map(([a, b], i) => { const c = lado(i ? 1 : -1), r = caPunto(c, a, 46); return [c, r, caPunto(r, b, 44)]; });
-  const base = suelo != null ? suelo - (P.fijo ?? Math.max(pi[0][2][1], pi[1][2][1])) - P.y : 0;
-  pi.forEach(l => l.forEach(p => { p[1] += base; }));
-  const cad = [cx, base], pecho = caPunto(cad, 180 - P.inc, 62), cuello = caPunto(cad, 180 - P.inc, 72), cab = caPunto(cad, 180 - P.inc * 0.8, 96);
-  const br = P.br.map(([a, b], i) => { const h = [pecho[0] + (i ? 1 : -1) * P.an, pecho[1]], c = caPunto(h, a, 36); return [h, c, caPunto(c, b, 34)]; });
-  if (P.manos) br.forEach((b, i) => { b[2] = P.manos[i]; b[1] = caCodo(b[0], P.manos[i], 37, P.codo[i]); });               // manos en un punto fijo (discos, barra)
-  if (P.agarra) br[0] = [br[0][0], caCodo(br[0][0], pi[0][2], 37, -1), pi[0][2]];      // la mano sujeta el pie (cuádriceps)
-  return { pi, br, cad, pecho, cuello, cab };
+// Codo entre el hombro y la mano (s = hacia qué lado dobla); si la mano queda lejos, el brazo se estira hacia ella.
+function moCodo(a, b, s = 1) {
+  const [l1, l2] = MO.brazo; let dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1;
+  if (d > l1 + l2 - 0.5) { const k = (l1 + l2 - 0.5) / d; dx *= k; dy *= k; d *= k; }
+  const m = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - m * m));
+  return [[a[0] + dx / d * m - dy / d * h * s, a[1] + dy / d * m + dx / d * h * s], [a[0] + dx, a[1] + dy]];
 }
-function caCuerpo(P, cx, suelo, sombra) {
-  const h = caHuesos(P, cx, suelo), d = pts => 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
-  if (sombra) return `<path d="${d(h.pi[0])}${d(h.pi[1])}${d(h.br[0])}${d(h.br[1])}"/><path stroke-width="24" d="${d([h.pecho, h.cad])}"/><circle cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="18"/>`;
-  const zap = ([, r, p]) => { const v = P.an > 12 ? [Math.sign(p[0] - cx) * 7, 1] : caPunto([0, 0], Math.atan2(p[0] - r[0], p[1] - r[1]) * 180 / Math.PI + 90, 11); return `<path class="ca-bo" stroke-width="17" d="${d([p, [p[0] + v[0], p[1] + v[1]]])}"/><path class="ca-zap" stroke-width="11" d="${d([p, [p[0] + v[0], p[1] + v[1]]])}"/>`; };
-  const pierna = i => caMiembro(15, ...h.pi[i]) + zap(h.pi[i]), brazo = i => caMiembro(13, ...h.br[i]);
-  const hom = [[h.pecho[0] - P.an * 0.72, h.pecho[1] + 3], [h.pecho[0] + P.an * 0.72, h.pecho[1] + 3]], cd = [[h.cad[0] + P.an * 0.45, h.cad[1] - 3], [h.cad[0] - P.an * 0.45, h.cad[1] - 3]];
-  const tronco = `<path class="ca-bo" stroke-width="26" d="${d([...hom, ...cd])}Z"/><path class="ca-bl" stroke-width="20" style="fill:#fff" d="${d([...hom, ...cd])}Z"/>`;
-  const cabeza = caMiembro(11, h.pecho, h.cuello) + `<circle class="ca-bola" cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="19"/>`;
-  // De perfil, el lado izquierdo queda detrás (más apagado) salvo cuando agarra el pie.
-  return P.an > 12 ? pierna(0) + pierna(1) + cabeza + tronco + brazo(0) + brazo(1)
-    : `<g class="ca-lejos">${brazo(P.agarra ? 1 : 0)}${pierna(P.agarra ? 1 : 0)}</g>${cabeza}${tronco}${pierna(P.agarra ? 0 : 1)}${brazo(P.agarra ? 0 : 1)}`;
+const MO_PIE = [[-5, -3], [5, 3]], MO_BRAZOS = [[-34, -12], [34, 12]];   // de pie, como en el SVG
+function moHuesos(P) {
+  const an = P.an ?? 1, cad = [...P.cad];
+  const pi = (P.pi || MO_PIE).map(([a, b], i) => { const c = [cad[0] + (i ? 11 : -11) * an, 0], r = caPunto(c, a, MO.pierna[0]); return [c, r, caPunto(r, b, MO.pierna[1])]; });
+  if (P.suelo != null) cad[1] = P.suelo - 16 - Math.max(pi[0][2][1], pi[1][2][1]) - (P.y || 0);
+  pi.forEach(l => l.forEach(p => { p[1] += cad[1]; }));
+  const inc = P.inc || 0, pecho = caPunto(cad, 180 - inc, MO.torso * (P.torso || 1)), cab = caPunto(pecho, 180 - inc - (P.cabeza || 0), MO.cuello);
+  const br = (P.br || MO_BRAZOS).map(([a, b], i) => {
+    const h = [pecho[0] + (i ? 22 : -22) * an, pecho[1] - 10 * an], c = caPunto(h, a, MO.brazo[0]); let r = [h, c, caPunto(c, b, MO.brazo[1])];
+    const fijo = P.manos?.[i] || (P.agarra > 0.02 && !i ? r[2].map((v, n) => v + (pi[0][2][n] - v) * P.agarra) : null);   // agarra: la mano va al pie (cuádriceps)
+    if (fijo) r = [h, ...moCodo(h, fijo, P.codo?.[i] ?? 1)];
+    return r;
+  });
+  return { cad, pecho, cab, br, pi };
 }
+const moLinea = (g, p) => `<path stroke-width="${g}" d="M${p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}"/>`;
+const moBrazo = (h, i) => moLinea(25, h.br[i]);
+const moPinta = h => moBrazo(h, 0) + moLinea(32, h.pi[0]) + moLinea(54, [h.pecho, h.cad]) + moLinea(32, h.pi[1]) + moBrazo(h, 1)
+  + `<circle cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="${MO.cabeza}"/>`;
+// Trazo de neón: halo ancho y tenue, color y un núcleo casi blanco (sin filtros, para que vaya fluido en el móvil).
+const neon = (d, g = 6, color = 'var(--ca)') => [[g * 3, 0.13], [g * 1.9, 0.26], [g, 1]].map(([w, o]) => `<path stroke="${color}" stroke-width="${w}" opacity="${o}" d="${d}"/>`).join('') + `<path stroke="#fff" stroke-width="${g * 0.32}" opacity=".8" d="${d}"/>`;
 // Calentamiento: [segundos, postura según el tiempo]. Las posturas se enlazan suavizando cada ángulo.
 const CA_CALIENTA = [
-  [3.2, s => { const k = (1 - Math.cos(s * 6.6)) / 2, l = (a, b) => a + (b - a) * k; return { an: 21, inc: 0, y: 13 * Math.sin(Math.PI * k), br: [[l(-14, -148), l(-6, -168)], [l(14, 148), l(6, 168)]], pi: [[l(-3, -25), l(-1, -22)], [l(3, 25), l(1, 22)]] }; }],                 // saltos de tijera
-  [3, s => { const a = Math.sin(s * 5.6), u = Math.max(0, a), v = Math.max(0, -a); return { an: 7, inc: 3, y: 0, br: [[-30 + 75 * u, 60 + 60 * u], [-30 + 75 * v, 60 + 60 * v]], pi: [[88 * v, -4 * v], [88 * u, -4 * u]] }; }],          // rodillas arriba
-  [2.8, s => ({ an: 7, inc: 4, y: 0, agarra: true, br: [[-30, -40], [78 + 4 * Math.sin(s * 3), 88 + 6 * Math.sin(s * 3)]], pi: [[-10, -158 + 4 * Math.sin(s * 3)], [2, 0]] })],                                                               // estira cuádriceps
-  [2.8, s => { const b = 3 * Math.sin(s * 4); return { an: 7, inc: 58 + b, y: 0, br: [[34, 30], [40 + b, 36 + b]], pi: [[16, -22], [38, 38]] }; }],                                                                                             // estira isquios
+  [3.2, s => { const k = (1 - Math.cos(s * 6.2)) / 2, l = (a, b) => a + (b - a) * k; return { x: 200, an: 1, inc: 0, y: 20 * Math.sin(Math.PI * k), agarra: 0, br: [[l(-34, -146), l(-12, -160)], [l(34, 146), l(12, 160)]], pi: [[l(-5, -25), l(-3, -23)], [l(5, 25), l(3, 23)]] }; }],   // saltos de tijera
+  [3, s => { const a = Math.sin(s * 5.4), u = Math.max(0, a), v = Math.max(0, -a); return { x: 188, an: 0, inc: 3, y: 0, agarra: 0, br: [[-48 + 92 * u, 38 + 88 * u], [-48 + 92 * v, 38 + 88 * v]], pi: [[88 * v, -6 * v], [88 * u, -6 * u]] }; }],      // rodillas arriba
+  [2.8, s => ({ x: 196, an: 0, inc: 3, y: 0, agarra: 1, br: [[-50, 0], [82 + 3 * Math.sin(s * 3), 90 + 5 * Math.sin(s * 3)]], pi: [[-9, -158], [2, 0]] })],                                                                                          // estira cuádriceps
+  [2.8, s => { const b = 4 * Math.sin(s * 3.6); return { x: 150, an: 0, inc: 70 + b, y: 0, agarra: 0, br: [[-4, 2], [8, 14]], pi: [[33, -33], [33, 33]] }; }],                                                                                         // estira isquios
 ];
-// Zancada de perfil hacia la derecha en la fase f.
-const caZancada = f => {
-  const pierna = g => { const m = 12 + 40 * Math.sin(g); return [m, m - 14 - 88 * Math.max(0, Math.cos(g + 0.35)) ** 1.4]; };
-  const brazo = g => { const a = -6 - 44 * Math.sin(g); return [a, a + 84]; };
-  return { an: 6, inc: 13, y: 7 * Math.abs(Math.cos(f)), fijo: 84, pi: [pierna(f + Math.PI), pierna(f)], br: [brazo(f + Math.PI), brazo(f)] };
-};
+// Zancada de perfil: en la fase 0 es exactamente la de corriendo.svg y el resto del ciclo pasa por estas claves [fase, muslo, pierna].
+const CA_ZANCADA = [[0, 66, -8], [0.13, 40, 10], [0.25, 10, -10], [0.38, -18, -36], [0.5, -22, -88], [0.68, 10, -106], [0.85, 50, -62], [1, 66, -8]];
+function caZancada(f) {
+  const pierna = g => {
+    g = ((g % 1) + 1) % 1; const n = CA_ZANCADA.length - 1, i = Math.min(n - 1, CA_ZANCADA.findIndex((c, j) => j < n && g < CA_ZANCADA[j + 1][0]));
+    const en = j => { const v = Math.floor(j / n); const c = CA_ZANCADA[((j % n) + n) % n]; return [c[0] + v, c[1], c[2]]; }, [p0, p1, p2, p3] = [en(i - 1), en(i), en(i + 1), en(i + 2)], d = p2[0] - p1[0], t = (g - p1[0]) / d;
+    return [1, 2].map(k => { const m1 = (p2[k] - p0[k]) / (p2[0] - p0[0]) * d, m2 = (p3[k] - p1[k]) / (p3[0] - p1[0]) * d; return (2 * t ** 3 - 3 * t * t + 1) * p1[k] + (t ** 3 - 2 * t * t + t) * m1 + (3 * t * t - 2 * t ** 3) * p2[k] + (t ** 3 - t * t) * m2; });
+  };
+  const brazo = g => { const c = Math.cos(g * 2 * Math.PI); return [-7 + 55 * c, 78 + 50 * c]; };
+  return { an: 0, inc: 13, cabeza: 4.4, cad: [200, 225 - 7 * Math.cos(f * 4 * Math.PI) + 7], pi: [pierna(f + 0.5), pierna(f)], br: [brazo(f + 0.5), brazo(f)] };
+}
 // Texto escrito a mano → renglones para la animación de análisis.
 const caRenglones = t => {
   const out = [];
@@ -1863,13 +1867,11 @@ const caRenglones = t => {
   }
   return out.slice(0, 7);
 };
-// Disco de la barra visto de canto (centro x, y · alto · tono). Los de la pila y los de la barra son los mismos.
-const CA_DISCOS = [[100, '#6d3fd0'], [88, '#8b5cf6'], [74, '#a68bd8'], [60, '#d8cbf5']];
-const caDisco = (x, y, h, color, g = 15) => `<rect x="${(x - g / 2).toFixed(1)}" y="${(y - h / 2).toFixed(1)}" width="${g}" height="${h}" rx="5" fill="${color}" stroke="#0c0d10" stroke-width="2.5"/><rect x="${(x - g / 2 + 3).toFixed(1)}" y="${(y - h / 2 + 7).toFixed(1)}" width="2.6" height="${h - 14}" rx="1.3" fill="#fff" opacity=".35"/>`;
+// Discos de la barra vistos de canto (alto · tono de neón). Los del suelo y los de la barra son los mismos.
+const CA_DISCOS = [[146, '#a33bff'], [128, '#b45cff'], [108, '#c583ff'], [88, '#d9b0ff']];
+const caDisco = (x, y, h, color, g = 20) => [[13, 0.14], [8, 0.25], [4.5, 1]].map(([w, o]) => `<rect x="${(x - g / 2).toFixed(1)}" y="${(y - h / 2).toFixed(1)}" width="${g}" height="${h}" rx="7" fill="${o === 1 ? '#1c0f33' : 'none'}" stroke="${color}" stroke-width="${w}" opacity="${o}"/>`).join('');
 const CA_ANIMO = ['Vamos…', '¡Aguanta!', 'Un poco más…', '¡Empuja!', 'Casi…'];
 const letrasApex = t => [...t].map((c, i) => `<i style="animation-delay:${(i * 0.05).toFixed(2)}s">${c === ' ' ? '&nbsp;' : esc(c)}</i>`).join('');
-// Luces del monigote: cabeza redondeada y cuerpo con un poco de volumen.
-const CA_LUZ = '<radialGradient id="ca-luz" cx=".38" cy=".3" r=".8"><stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="#c3cbdb"/></radialGradient><linearGradient id="ca-luz2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#aeb7ca"/></linearGradient>';
 function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancelar = false, comida = '', foto = '', datos = '' } = {}) {
   const plt = CA_COMIDAS[CA_PLATO[comida] || 'manzana'], boc = [...plt.boc, 145];
   $('#carga-apex')?.remove();
@@ -1877,27 +1879,26 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancela
   el.id = 'carga-apex'; el.className = `carga-apex ca-${tipo}${libre ? ' libre' : ''}`;
   const escena = {
     nutri: `<defs><mask id="ca-mask" maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140"><rect x="-20" y="-20" width="140" height="140" fill="#fff"/>
-        ${boc.map((y, i) => `<g data-b="${i}" fill="#000" visibility="hidden"><circle cx="50" cy="${y - 66}" r="60"/>${i === boc.length - 1 ? '<rect x="-20" y="-20" width="140" height="140"/>' : [-56, -34, -12, 12, 34, 56].map(g => `<circle cx="${(50 + 59 * Math.sin(g * Math.PI / 180)).toFixed(1)}" cy="${(y - 66 + 59 * Math.cos(g * Math.PI / 180)).toFixed(1)}" r="12"/>`).join('')}</g>`).join('')}</mask>${CA_LUZ}</defs>
-      <path class="ca-tronco" d="M34 250C36 200 72 178 122 170V150H178V170C228 178 264 200 266 250Z"/>
-      <g class="ca-cab"><circle class="ca-bola" cx="150" cy="86" r="54"/><g class="ca-ojos"><ellipse cx="130" cy="78" rx="5.5" ry="8"/><ellipse cx="170" cy="78" rx="5.5" ry="8"/></g><g class="ca-boca"></g></g>
-      <g class="ca-plato">${plt.resto && !plt.encima ? plt.resto : ''}<g mask="url(#ca-mask)">${plt.come}</g>${plt.encima ? plt.resto : ''}</g><g class="ca-brazos"></g>`,
-    lupa: `<defs><clipPath id="ca-marco"><rect width="300" height="225" rx="18"/></clipPath><clipPath id="ca-lente"><circle r="68"/></clipPath>${CA_LUZ}
+        ${boc.map((y, i) => `<g data-b="${i}" fill="#000" visibility="hidden"><circle cx="50" cy="${y - 66}" r="60"/>${i === boc.length - 1 ? '<rect x="-20" y="-20" width="140" height="140"/>' : [-56, -34, -12, 12, 34, 56].map(g => `<circle cx="${(50 + 59 * Math.sin(g * Math.PI / 180)).toFixed(1)}" cy="${(y - 66 + 59 * Math.cos(g * Math.PI / 180)).toFixed(1)}" r="12"/>`).join('')}</g>`).join('')}</mask></defs>
+      <circle class="ca-anillo" cx="212" cy="118" r="98"/><circle class="ca-anillo on" cx="212" cy="118" r="98" pathLength="100" transform="rotate(-90 212 118)"/>
+      <g class="ca-mo"></g><g class="ca-plato">${plt.resto && !plt.encima ? plt.resto : ''}<g mask="url(#ca-mask)">${plt.come}</g>${plt.encima ? plt.resto : ''}</g>`,
+    lupa: `<defs><clipPath id="ca-marco"><rect width="300" height="225" rx="18"/></clipPath><clipPath id="ca-lente"><circle r="62"/></clipPath>
         <linearGradient id="ca-brillo"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
         <g id="ca-lienzo"><rect width="300" height="225" fill="#1b1e26"/>${foto ? `<image href="${esc(foto)}" width="300" height="225" preserveAspectRatio="xMidYMid slice"/>`
           : caRenglones(datos).map(([l, nueva], i) => `${nueva ? `<circle cx="24" cy="${31 + i * 27}" r="3.5" fill="#2f7bff"/>` : ''}<text x="38" y="${37 + i * 27}" fill="#eef2fb" font-size="17" font-weight="600">${esc(l)}</text>`).join('')}</g></defs>
       <g clip-path="url(#ca-marco)"><use href="#ca-lienzo"/><rect width="300" height="225" fill="#000" opacity="${foto ? 0.3 : 0}"/>
         <g class="ca-todo"><g class="ca-lupa"><g clip-path="url(#ca-lente)"><g class="ca-aumento"><use href="#ca-lienzo"/></g><rect class="ca-destello" x="-22" y="-90" width="44" height="180" fill="url(#ca-brillo)"/></g>
-            <path class="ca-mango" d="M50 54L78 85"/><circle class="ca-aro" r="68"/><path class="ca-reflejo" d="M-50 -18A53 53 0 0 1 -18 -50"/></g>
-          <g class="ca-cuerpo"><path class="ca-tronco" d="M28 262C30 206 70 184 120 176V150H180V176C230 184 270 206 272 262Z"/></g><g class="ca-brazos"></g><g class="ca-cab"><circle class="ca-bola" cx="150" cy="122" r="50"/></g></g></g>`,
-    calienta: `<defs>${CA_LUZ}</defs><ellipse class="ca-sombra" cx="150" cy="229" rx="62" ry="7"/><g class="ca-figura"></g>`,
-    corre: `<defs>${CA_LUZ}<clipPath id="ca-caja"><rect x="-14" y="0" width="328" height="240"/></clipPath><linearGradient id="ca-vel"><stop offset="0" stop-color="#fc4c02" stop-opacity="0"/><stop offset="1" stop-color="#ff7a2e"/></linearGradient></defs>
-      <g class="ca-piso"><path d="M-10 231H310"/></g><g class="ca-rayas" clip-path="url(#ca-caja)">${[[52, 7, 0.9], [84, 12, 1.25], [118, 6, 1.05], [146, 10, 1.4], [178, 6, 0.95], [205, 8, 1.2]].map(([y, h, v]) => `<rect data-v="${v}" y="${y}" width="120" height="${h}" rx="${h / 2}" fill="url(#ca-vel)"/>`).join('')}</g>
-      <g class="ca-huye"><g class="ca-eco" opacity=".16"></g><g class="ca-eco" opacity=".3"></g><g class="ca-eco" opacity=".5"></g><g class="ca-figura"></g></g>`,
-    monta: `<defs>${CA_LUZ}<clipPath id="ca-caja"><rect x="-14" y="-10" width="328" height="250"/></clipPath></defs><g clip-path="url(#ca-caja)"><path class="ca-suelo" d="M-10 224H312"/><g class="ca-pila"></g><g class="ca-rack"></g><g class="ca-figura"></g><g class="ca-frente"></g></g>`,
-    levanta: `<defs>${CA_LUZ}</defs><path class="ca-suelo" d="M6 226H294"/><g transform="translate(30 45) scale(.8)"><g class="ca-figura"></g><g class="ca-hierro"></g>
-      <g class="ca-cara"></g><g class="ca-sudor"><ellipse cx="-25" cy="-6" rx="2.6" ry="4.2"/><ellipse cx="25" cy="-10" rx="2.6" ry="4.2"/></g></g>`,
+            <g class="ca-luz">${neon('M46 50L68 73', 12)}${neon('M-62 0A62 62 0 1 1 62 0A62 62 0 1 1 -62 0Z', 8)}</g><path class="ca-reflejo" d="M-46 -16A49 49 0 0 1 -16 -46"/></g>
+          <g class="ca-mo" transform="translate(-90 25) scale(1.2)"></g></g></g>`,
+    calienta: `<g class="ca-luz">${neon('M70 397H330', 5)}</g><g class="ca-mo ca-eco" opacity=".28"></g><g class="ca-mo ca-eco" opacity=".5"></g><g class="ca-mo ca-yo"></g>`,
+    corre: `<defs><clipPath id="ca-caja"><rect x="-34" y="0" width="468" height="420"/></clipPath><linearGradient id="ca-vel"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset="1" stop-color="#ff5a14"/></linearGradient></defs>
+      <g class="ca-luz ca-piso">${neon('M-20 402H420', 5)}</g><g clip-path="url(#ca-caja)"><g class="ca-rayas">${[[70, 7, 0.9], [112, 12, 1.25], [168, 6, 1.05], [214, 10, 1.4], [270, 6, 0.95], [326, 9, 1.2]].map(([y, h, v]) => `<rect data-v="${v}" y="${y}" width="170" height="${h}" rx="${h / 2}" fill="url(#ca-vel)"/>`).join('')}</g></g>
+      <g class="ca-huye"><g class="ca-mo ca-eco" opacity=".14"></g><g class="ca-mo ca-eco" opacity=".28"></g><g class="ca-mo ca-eco" opacity=".55"></g><g class="ca-mo ca-yo"></g></g>`,
+    monta: `<defs><clipPath id="ca-caja"><rect x="0" y="0" width="500" height="420"/></clipPath></defs><g clip-path="url(#ca-caja)"><g class="ca-luz">${neon('M10 397H490', 5)}</g><g class="ca-rack"></g><g class="ca-pila"></g><g class="ca-mo ca-yo"></g><g class="ca-lleva"></g><g class="ca-mo ca-manos"></g></g>`,
+    levanta: `<g class="ca-luz ca-suelo">${neon('M10 397H390', 5)}</g><g class="ca-luz ca-rayos" opacity="0">${[-64, -38, -13, 13, 38, 64].map(g => `<g transform="translate(200 60) rotate(${g})">${neon('M0 -62V-92', 6)}</g>`).join('')}</g><g class="ca-mo ca-yo"></g><g class="ca-hierro"></g><g class="ca-mo ca-manos"></g>
+      <g class="ca-sudor"><ellipse cx="-44" cy="-8" rx="4" ry="6.5"/><ellipse cx="44" cy="-14" rx="4" ry="6.5"/></g>`,
   }[tipo];
-  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${{ nutri: '0 0 300 232', lupa: '0 0 300 225', calienta: '0 0 300 240', corre: '0 0 300 240', monta: '0 0 300 236', levanta: '0 0 300 236' }[tipo]}">${escena}</svg>
+  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${{ nutri: '80 14 264 212', lupa: '0 0 300 225', calienta: '20 2 360 408', corre: '0 22 400 392', monta: '30 18 430 392', levanta: '-16 -62 432 472' }[tipo]}">${escena}</svg>
     <b class="ca-tit">${letrasApex(titulo.toUpperCase())}<em>…</em></b>
     <span class="ca-sub"><span class="ca-txt">${esc(sub)}</span>${pct ? '<b class="ca-pct">0 %</b>' : ''}</span>${cancelar ? '<button class="ca-cancelar">Cancelar</button>' : ''}</div>`;
   document.body.appendChild(el);
@@ -1909,6 +1910,7 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancela
   let objetivo = 0, visto = 0, auto = true, acabando = false, final = null, vivo = true;   // final = instante del remate (fuerza)
   // --- dibujo por sección ---
   const bocados = [...el.querySelectorAll('#ca-mask [data-b]')], N = bocados.length;
+  const rastro = [];                 // calienta: últimas posturas, para la estela
   let comido = 0, antes = t0;   // bocados dados: van a su ritmo y el último se guarda para el final
   let postura = null, huida = null;   // calienta: postura suavizada · corre: instante en que sale de la pantalla
   const lerp = (a, b, k) => a + (b - a) * k;
@@ -1921,56 +1923,54 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancela
       const i = Math.min(N - 1, Math.floor(comido)), f = comido >= N ? 1 : comido - i, espera = comido >= N - 1 && !acabando;   // f: sube · 0,42 muerde · baja y mastica
       const cerca = espera || comido >= N ? 0 : f < 0.42 ? suave(f / 0.42) : 1 - suave((f - 0.42) / 0.4), fuera = comido >= N;
       bocados.forEach((g, k) => g.setAttribute('visibility', k < i || fuera || (k === i && f >= 0.42) ? 'visible' : 'hidden'));
-      const K = 0.92, by = i < N - 1 ? boc[i] - 14 : 62, P = [150, lerp(180, 112 - (by - 50) * K, cerca)];
-      q('.ca-plato').setAttribute('transform', `translate(${(P[0] - 50 * K).toFixed(1)} ${(P[1] - 50 * K).toFixed(1)}) scale(${K})`);
-      const mastica = !cerca || f > 0.42 ? Math.sin(ahora / 85) : 0, abre = f < 0.42 && !espera && !fuera ? suave((cerca - 0.25) / 0.6) : 0;
-      q('.ca-cab').setAttribute('transform', `translate(0 ${(3 * cerca + mastica * 0.6).toFixed(1)})`);
-      q('.ca-ojos').setAttribute('transform', `translate(0 ${(78 + 3 * (1 - cerca)).toFixed(1)}) scale(1 ${s % 2.7 < 0.13 ? 0.12 : 1}) translate(0 -78)`);
-      q('.ca-boca').innerHTML = abre > 0.03 ? `<ellipse class="ca-hueco" cx="150" cy="110" rx="${(9 + 7 * abre).toFixed(1)}" ry="${(2 + 12 * abre).toFixed(1)}"/>`
-        : fuera && mastica > -2 && el.classList.contains('hecho') ? '<path class="ca-labio" d="M133 105Q150 122 167 105"/>' : `<path class="ca-labio" d="M140 110Q150 ${(112 + 4 * mastica).toFixed(1)} 160 110"/>`;
-      q('.ca-brazos').innerHTML = plt.manos.map(([mx, my], j) => { const m = [P[0] + (mx - 50) * K, P[1] + (my - 50) * K], h = [j ? 246 : 54, 216], c = [j ? Math.max(m[0] + 40, 226 + 8 * cerca) : Math.min(m[0] - 40, 74 - 8 * cerca), 238 - 14 * cerca]; return caMiembro(25, h, c, m) + `<circle class="ca-bola" cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="15"/>`; }).join('');
+      // Una mano sostiene la comida a un lado y la lleva a la cabeza, ladeada para morderla por arriba; el otro brazo queda como en el SVG de pie.
+      const K = 0.74, giro = -12 - 34 * cerca, by = i < N - 1 ? boc[i] : 66, baja = fuera ? suave((ahora - (postura ??= ahora)) / 420) : 0, mastica = !cerca || f > 0.42 ? Math.sin(ahora / 85) : 0;
+      const gira = ([x, y]) => { const g = giro * Math.PI / 180, a = (x - 50) * K, b = (y - 50) * K; return [a * Math.cos(g) - b * Math.sin(g), a * Math.sin(g) + b * Math.cos(g)]; };
+      const m = gira([50, by]), boca = [218 - m[0], 84 - m[1]], P = [lerp(292, boca[0], cerca), lerp(118, boca[1], cerca)], g = gira([50, plt.mano]);
+      q('.ca-plato').setAttribute('transform', `translate(${P[0].toFixed(1)} ${P[1].toFixed(1)}) rotate(${giro.toFixed(1)}) scale(${K}) translate(-50 -50)`);
+      q('.ca-plato').setAttribute('opacity', 1 - baja);
+      const h = moHuesos({ cad: [200, 225], manos: [null, [lerp(P[0] + g[0], 264.1, baja), lerp(P[1] + g[1], 224.4, baja)]], codo: [1, lerp(1, -1, baja)] }); h.cab[0] += 3 * cerca; h.cab[1] += 2 * cerca + mastica * 0.7;
+      q('.ca-mo').innerHTML = moPinta(h);
+      q('.ca-anillo.on').style.strokeDashoffset = 100 - p;
     }
     if (tipo === 'lupa') {   // de espaldas, pegado a la lupa: se acerca y mira despacio a los lados
       const paso = [0, 1, 1, -1, -1, 0], u = Math.max(0, s - 1) / 1.15, n = Math.floor(u) % (paso.length - 1), mira = lerp(paso[n], paso[n + 1], suave((u % 1) * 1.25)), e = lerp(0.74, 1.04, suave(s / 1.3));
-      const L = [174 + 34 * mira, 84 + 3 * Math.sin(s * 1.3)], Z = 1.55;
+      const L = [172 + 30 * mira, 82 + 3 * Math.sin(s * 1.3)], Z = 1.55;
       q('.ca-todo').setAttribute('transform', `translate(150 232) scale(${e.toFixed(3)}) translate(-150 -232)`);
       q('.ca-lupa').setAttribute('transform', `translate(${L[0].toFixed(1)} ${L[1].toFixed(1)})`);
       q('.ca-aumento').setAttribute('transform', `scale(${Z}) translate(${(-L[0]).toFixed(1)} ${(-L[1]).toFixed(1)})`);
       q('.ca-destello').setAttribute('transform', `rotate(24) translate(${(-130 + ((s * 0.42) % 1) * 260).toFixed(1)} 0)`);
-      q('.ca-cuerpo').setAttribute('transform', `translate(${(8 * mira).toFixed(1)} 0)`);
-      q('.ca-cab').setAttribute('transform', `translate(${(20 * mira).toFixed(1)} ${(1.5 * Math.sin(s * 1.3)).toFixed(1)})`);
-      const m = [L[0] + 74, L[1] + 81], h = [240 + 8 * mira, 218];
-      q('.ca-brazos').innerHTML = caMiembro(27, h, caCodo(h, m, 42, -1), m) + `<circle class="ca-bola" cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="16"/>`;
+      const h = moHuesos({ cad: [200, 225], inc: 4 * mira, cabeza: 4 * mira, manos: [null, [(L[0] + 68 + 90) / 1.2, (L[1] + 74 - 25) / 1.2]], codo: [1, 1] });
+      q('.ca-mo').innerHTML = moPinta(h);
     }
     if (tipo === 'calienta') {
       const total = CA_CALIENTA.reduce((a, x) => a + x[0], 0); let r = s % total, j = 0;
       while (r > CA_CALIENTA[j][0]) r -= CA_CALIENTA[j++][0];
       const D = CA_CALIENTA[j][1](r), k = 1 - Math.exp(-dt / (r < 0.45 ? 110 : 28)), va = (a, b) => (Array.isArray(b) ? b.map((x, n) => va(a[n], x)) : typeof b === 'number' ? a + (b - a) * k : b);
-      postura = postura ? { an: va(postura.an, D.an), inc: va(postura.inc, D.inc), y: va(postura.y, D.y), br: va(postura.br, D.br), pi: va(postura.pi, D.pi), agarra: D.agarra && r > 0.4 } : D;
-      q('.ca-figura').innerHTML = caCuerpo(postura, 150 - postura.inc * 0.55, 222);
-      q('.ca-sombra').setAttribute('rx', (62 - postura.y * 1.5).toFixed(1));
+      postura = postura ? Object.fromEntries(Object.keys(D).map(n => [n, va(postura[n], D[n])])) : D;
+      const h = moHuesos({ ...postura, cad: [postura.x, 0], suelo: 394 });
+      q('.ca-yo').innerHTML = moPinta(h);
+      rastro.push([ahora, h]); while (rastro.length > 1 && ahora - rastro[0][0] > 150) rastro.shift();
+      el.querySelectorAll('.ca-eco').forEach((g, n) => { g.innerHTML = moPinta((n ? rastro.find(x => ahora - x[0] <= 80) : rastro[0])[1]); });
     }
     if (tipo === 'corre') {
-      const f = ahora / 105, k = huida == null ? 0 : Math.min(1, (ahora - huida) / 750);
-      q('.ca-huye').setAttribute('transform', `translate(${(8 + 5 * Math.sin(s * 1.7) + 560 * k * k).toFixed(1)} 0)`);
-      q('.ca-figura').innerHTML = caCuerpo(caZancada(f), 160, 222);
-      el.querySelectorAll('.ca-eco').forEach((g, n) => { const a = 3 - n; g.innerHTML = caCuerpo(caZancada(f - a * 0.24), 160 - a * (15 + 14 * k), 222, true); });
-      el.querySelectorAll('.ca-rayas rect').forEach((g, n) => { const v = +g.dataset.v; g.setAttribute('x', (300 - ((s * 330 * v + n * 97) % 460)).toFixed(1)); g.setAttribute('opacity', (0.75 * (1 - k)).toFixed(2)); });
-      q('.ca-piso path').style.strokeDashoffset = (s * 330).toFixed(0);
+      const f = s / 0.66, k = huida == null ? 0 : Math.min(1, (ahora - huida) / 750), pinta = (g, d, x) => { const P = caZancada(f - d); P.cad[0] += x; g.innerHTML = moPinta(moHuesos(P)); };
+      q('.ca-huye').setAttribute('transform', `translate(${(8 + 6 * Math.sin(s * 1.7) + 700 * k * k).toFixed(1)} 0)`);
+      pinta(q('.ca-yo'), 0, 0);
+      el.querySelectorAll('.ca-eco').forEach((g, n) => { const a = 3 - n; pinta(g, a * 0.03, -a * (13 + 22 * k)); });
+      el.querySelectorAll('.ca-rayas rect').forEach((g, n) => { const v = +g.dataset.v; g.setAttribute('x', (420 - ((s * 460 * v + n * 137) % 640)).toFixed(1)); g.setAttribute('opacity', (0.8 * (1 - k)).toFixed(2)); });
     }
     if (tipo === 'monta') {   // coge un disco del suelo, lo sube y lo mete en la barra; con los cuatro puestos llega otra barra
-      const T = 1.65, vuelta = CA_DISCOS.length * T + 1.1, r = s % vuelta, i = Math.min(CA_DISCOS.length, Math.floor(r / T)), f = i < CA_DISCOS.length ? (r % T) / T : 0;
-      const cambio = i === CA_DISCOS.length ? (r - i * T) / 1.1 : 1, dx = cambio < 0.5 ? 230 * suave(cambio * 2) : 230 * (1 - suave(cambio * 2 - 1)), puestos = cambio < 0.5 ? CA_DISCOS.length : i % CA_DISCOS.length;
-      const B = 122, hueco = k => 208 - k * 16.5, [alto, color] = CA_DISCOS[i % CA_DISCOS.length], y0 = 222 - alto / 2, X0 = 112;
-      const baja = f < 0.2 ? suave(f / 0.2) : f < 0.46 ? 1 - suave((f - 0.24) / 0.22) : 0, mete = f < 0.46 ? 0 : f < 0.8 ? suave((f - 0.46) / 0.34) : 1 - suave((f - 0.8) / 0.2);
-      const lleva = f >= 0.2 && f < 0.8 && i < CA_DISCOS.length, px = lerp(X0, hueco(i % CA_DISCOS.length), mete), py = lerp(B, y0, f < 0.2 ? 1 : baja);
-      const m = lleva ? [px - 5, py + 4] : [px - 6, lerp(B + 6, y0, baja)], cx = px - 56 - 6 * baja, zan = 15 * Math.sin(mete * Math.PI * 2);
-      const P = { an: 7, inc: 6 + 50 * baja, y: 0, br: [[0, 0], [0, 0]], pi: [[34 * baja - zan - 5, -30 * baja - zan * 0.6 - 5], [40 * baja + zan + 5, -24 * baja + zan * 0.6 + 2]], manos: [[m[0], m[1] - 13], m], codo: [-1, -1] };
-      const enSuelo = CA_DISCOS.slice(puestos + (lleva || f >= 0.8 ? 1 : 0));
-      q('.ca-pila').innerHTML = cambio < 1 && cambio < 0.5 ? '' : enSuelo.map(([h, c], k) => caDisco(X0 - k * 17 - (f >= 0.2 && i < 4 ? 17 * (1 - suave((f - 0.8) / 0.2)) : 0), 222 - h / 2, h, c)).reverse().join('');
-      q('.ca-rack').innerHTML = `<g transform="translate(${dx.toFixed(1)} 0)"><path class="ca-poste" d="M262 224V${B + 10}M246 224H280"/><path class="ca-barra" stroke-width="9" d="M134 ${B}H330"/><path class="ca-barra" stroke-width="17" d="M222 ${B}H228"/>${CA_DISCOS.slice(0, puestos + (f >= 0.8 ? 1 : 0)).map(([h, c], k) => caDisco(hueco(k), B, h, c)).join('')}</g>`;
-      q('.ca-figura').innerHTML = (lleva ? caDisco(px, py, alto, color) : '') + caCuerpo(P, cx, 222);
-      q('.ca-frente').innerHTML = `<circle class="ca-bola" cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="8.5"/>`;
+      const M = CA_DISCOS.length, T = 1.75, vuelta = M * T + 1.1, r = s % vuelta, i = Math.min(M, Math.floor(r / T)), f = i < M ? (r % T) / T : 0;
+      const cambio = i === M ? (r - i * T) / 1.1 : 1, dx = cambio < 0.5 ? 260 * suave(cambio * 2) : 260 * (1 - suave(cambio * 2 - 1)), puestos = cambio < 0.5 ? M : i % M;
+      const B = 186, X0 = 212, hueco = k => 356 - k * 27, [alto, color] = CA_DISCOS[i % M], y0 = 394 - alto / 2;
+      const baja = f < 0.2 ? suave(f / 0.2) : f < 0.46 ? 1 - suave((f - 0.24) / 0.22) : 0, mete = f < 0.42 ? 0 : f < 0.76 ? suave((f - 0.42) / 0.34) : 1 - suave((f - 0.78) / 0.22);
+      const lleva = f >= 0.2 && f < 0.77 && i < M, fin = hueco(i % M), px = lerp(X0, fin, mete), py = lerp(B, y0, f < 0.2 ? 1 : baja), m = [px - 4, lleva ? py : lerp(B + 8, y0, baja)];
+      const paso = Math.sin(mete * Math.PI * 2 * Math.max(1, Math.round((fin - X0) / 80))), pierna = g => { const a = 24 * g; return [a + 66 * baja, a - 14 * Math.abs(g) - 50 * baja]; };
+      const h = moHuesos({ an: 0, inc: 4 + 44 * baja, cad: [px - 86 + 2 * baja, 0], suelo: 394, pi: [pierna(-paso - 0.12 * (1 - Math.abs(paso))), pierna(paso + 0.12 * (1 - Math.abs(paso)))], manos: [m, m], codo: [-1, -1] });
+      q('.ca-pila').innerHTML = cambio < 0.5 ? '' : CA_DISCOS.slice(puestos + (f >= 0.2 && i < M ? 1 : 0)).map(([a, c], k) => caDisco(X0 + (k + (f >= 0.2 && i < M ? 1 - suave((f - 0.78) / 0.22) : 0)) * 27, 394 - a / 2, a, c)).join('');
+      q('.ca-rack').innerHTML = `<g transform="translate(${dx.toFixed(1)} 0)"><g class="ca-luz">${neon(`M420 392V${B + 12}`, 8, '#5b3a8c')}${neon(`M240 ${B}H520`, 9)}${neon(`M380 ${B - 9}V${B + 9}`, 9)}</g>${CA_DISCOS.slice(0, puestos + (f >= 0.77 && i < M ? 1 : 0)).map(([a, c], k) => caDisco(hueco(k), B, a, c)).join('')}</g>`;
+      q('.ca-yo').innerHTML = moPinta(h); q('.ca-lleva').innerHTML = lleva ? caDisco(px, py, alto, color) : ''; q('.ca-manos').innerHTML = moBrazo(h, 1);
     }
     if (tipo === 'levanta') {
       let tiembla = 1, k = 0;
@@ -1980,22 +1980,19 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancela
       } else {               // ¡por fin!
         k = Math.min(1, (ahora - final) / 620); subida = lerp(desde, 2, 1 - Math.pow(1 - k, 3)); tiembla = 1 - k;
       }
-      const u1 = Math.min(1, subida), u2 = Math.max(0, subida - 1), jit = Math.sin(ahora / 27) * (0.6 + 1.1 * u2) * tiembla;
-      const agacha = subida < 1 ? 1 - suave(u1 * 1.15) : 0.3 * (1 - u2) * (final == null ? 1 : 1 - k), hombro = 222 - (46 * Math.cos((10 + 56 * agacha) * Math.PI / 180) + 44 * Math.cos((10 + 12 * agacha) * Math.PI / 180)) - 62;
-      const yb = (subida < 1 ? lerp(167, hombro + 4, u1) : lerp(hombro + 4, hombro - 64, u2)) + jit * 0.6;
-      const codo = lerp(1, -1, suave((subida - 0.5) / 0.4));   // al recibir la barra en los hombros, los codos pasan por debajo
-      const P = { an: 21, inc: 0, y: 0, br: [[0, 0], [0, 0]], pi: [[-10 - 56 * agacha, -10 + 22 * agacha], [10 + 56 * agacha, 10 - 22 * agacha]], manos: [[104 + jit, yb], [196 + jit, yb]], codo: [codo, -codo] };
-      const h = caHuesos(P, 150 + jit * 0.5, 222), dobla = subida < 0.02 ? 0 : final != null && k >= 1 ? 7 * Math.cos((ahora - final - 620) / 55) * Math.exp(-(ahora - final - 620) / 240) + 3 : 7 + Math.sin(ahora / 60) * 1.5;
-      q('.ca-figura').innerHTML = caCuerpo(P, 150 + jit * 0.5, 222);
-      const pesos = CA_DISCOS.slice(0, 3).map(([d, c], n) => [n * 17, d + 10, c]);
-      q('.ca-hierro').innerHTML = `<path class="ca-barra" stroke-width="8" d="M${-22 + jit} ${(yb + dobla).toFixed(1)}Q${150 + jit} ${(yb - dobla).toFixed(1)} ${322 + jit} ${(yb + dobla).toFixed(1)}"/>`
-        + pesos.map(([o, d, c]) => caDisco(42 - o + jit, yb + dobla * (0.45 + o / 70), d, c, 16) + caDisco(258 + o + jit, yb + dobla * (0.45 + o / 70), d, c, 16)).join('')
-        + [104, 196].map(x => `<circle class="ca-bola" cx="${(x + jit).toFixed(1)}" cy="${yb.toFixed(1)}" r="10"/>`).join('');
-      // Cara: ojos apretados y dientes mientras lucha; ojos abiertos y sonrisa al conseguirlo.
-      const [x, y] = h.cab, rojo = final == null ? Math.min(0.55, 0.1 + s / 7 + 0.2 * u2) : 0.55 * (1 - k), logrado = final != null && k > 0.75;
-      q('.ca-cara').innerHTML = `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="18" fill="#ef4444" opacity="${rojo.toFixed(2)}"/><g class="ca-gesto" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})">${logrado
-        ? '<path d="M-7 -5V-2M7 -5V-2M-7 5Q0 13 7 5"/>' : subida < 0.05 ? '<path d="M-7 -5V-2M7 -5V-2M-4 8H4"/>' : '<path d="M-11 -7L-5 -3L-11 0M11 -7L5 -3L11 0"/><rect x="-6" y="5" width="12" height="6" rx="2" fill="#fff"/><path stroke-width="1.4" d="M-2 5V11M2 5V11"/>'}</g>`;
-      q('.ca-sudor').setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+      const u1 = Math.min(1, subida), u2 = Math.max(0, subida - 1), jit = Math.sin(ahora / 27) * (0.8 + 1.8 * u2) * tiembla, cx = 200 + jit * 0.6;
+      const agacha = subida < 1 ? 1 - suave(u1 * 1.15) : 0.26 * (1 - u2) * (final == null ? 1 : 1 - k), pi = [[-5 - 73 * agacha, -3 + 11 * agacha], [5 + 73 * agacha, 3 - 11 * agacha]];
+      const P = { cad: [cx, 0], suelo: 394, pi, torso: 1 - 0.3 * suave(agacha * 1.4 - 0.4) }, hombro = moHuesos(P).br[0][0][1];
+      const yb = (subida < 1 ? lerp(320, hombro - 12, suave(u1)) : lerp(hombro - 12, hombro - 101, u2)) + jit * 0.6, lado = lerp(1, -1, suave((subida - 0.45) / 0.4));   // al recibir la barra en los hombros, los codos pasan por debajo
+      const h = moHuesos({ ...P, manos: [[144 + jit, yb], [256 + jit, yb]], codo: [lado, -lado] });
+      const dobla = subida < 0.02 ? 0 : final != null && k >= 1 ? 10 * Math.cos((ahora - final - 620) / 55) * Math.exp(-(ahora - final - 620) / 240) + 4 : 10 + Math.sin(ahora / 60) * 2;
+      q('.ca-yo').innerHTML = moPinta(h); q('.ca-manos').innerHTML = [0, 1].map(i => moLinea(25, h.br[i].slice(1))).join('');
+      q('.ca-hierro').innerHTML = `<g class="ca-luz">${neon(`M${-4 + jit} ${(yb + dobla).toFixed(1)}Q${200 + jit} ${(yb - dobla).toFixed(1)} ${404 + jit} ${(yb + dobla).toFixed(1)}`, 9)}</g>`
+        + CA_DISCOS.slice(0, 3).map(([d, c], n) => { const y = yb + dobla * (0.35 + n * 0.25); return caDisco(76 - n * 27 + jit, y, d, c) + caDisco(324 + n * 27 + jit, y, d, c); }).join('');
+      // Sin cara: el esfuerzo se ve en el temblor, la barra que se dobla, las gotas y el neón que parpadea; al conseguirlo, estalla en rayos.
+      q('.ca-suelo').setAttribute('opacity', final == null ? (0.65 + 0.35 * Math.sin(ahora / 70) * (subida > 1 ? 1 : 0)).toFixed(2) : 1);
+      q('.ca-rayos').setAttribute('opacity', final == null ? 0 : suave((k - 0.7) / 0.3)); q('.ca-rayos').setAttribute('transform', `translate(0 ${(-14 * (final == null ? 0 : suave((ahora - final - 430) / 500))).toFixed(1)})`);
+      q('.ca-sudor').setAttribute('transform', `translate(${h.cab[0].toFixed(1)} ${h.cab[1].toFixed(1)})`);
       q('.ca-sudor').style.opacity = final == null && subida > 0.3 ? '' : '0';
     }
     const pc = q('.ca-pct'); if (pc) pc.textContent = Math.round(p) + ' %';

@@ -1098,7 +1098,7 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); opacity: 0; transition: opacity .3s; --ca: #2f7bff; }
 .carga-apex.libre { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
 .carga-apex.on { opacity: 1; }
-.ca-calienta, .ca-corre { --ca: #fc4c02; } .ca-monta, .ca-levanta { --ca: #a68bd8; }
+.ca-calienta, .ca-corre { --ca: #ff5a14; } .ca-monta, .ca-levanta { --ca: #b45cff; }
 .carga-apex.aparte { opacity: 0; pointer-events: none; }
 .ca-caja { --text: #fff; --muted: #a4a7b0; --line: #2b2d34; --f-txt: #a68bd8;   /* siempre oscura: el monigote es blanco también en modo claro */
   display: grid; justify-items: center; gap: 8px; min-width: min(270px, 84vw); padding: 20px 26px 18px; border-radius: 28px; background: #0c0d10;
@@ -1106,7 +1106,7 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
   transform: scale(.9); transition: transform .4s cubic-bezier(.16,1,.3,1); pointer-events: auto; }
 .carga-apex.on .ca-caja { transform: scale(1); }
 .ca-svg { width: 164px; height: 164px; overflow: visible; stroke: none; }
-.ca-nutri .ca-svg, .ca-calienta .ca-svg, .ca-corre .ca-svg, .ca-monta .ca-svg, .ca-levanta .ca-svg { width: min(310px, 78vw); height: auto; aspect-ratio: 300 / 236; }
+.ca-nutri .ca-svg, .ca-calienta .ca-svg, .ca-corre .ca-svg, .ca-monta .ca-svg, .ca-levanta .ca-svg { width: min(300px, 76vw); height: auto; }
 .ca-nutri .ca-svg { overflow: hidden; }
 .ca-lupa .ca-caja { padding: 12px 12px 18px; }
 .ca-lupa .ca-svg { width: min(330px, 84vw); height: auto; aspect-ratio: 4 / 3; margin-bottom: 4px; }
@@ -1121,26 +1121,19 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 @keyframes caLetra { 0% { opacity: 0; transform: translateX(-26px) skewX(-30deg); filter: blur(4px); } 100% { opacity: 1; transform: translateX(0) skewX(-10deg); filter: blur(0); } }
 @keyframes caPunto { 50% { opacity: .25; } }
 @keyframes caOk { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
-/* Monigote en primer plano: blanco, con borde oscuro y algo de volumen */
-.ca-bo, .ca-bl, .ca-zap { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke: #0c0d10; }
-.ca-bl { stroke: #fff; } .ca-zap { stroke: #fc4c02; }
-.ca-bola { fill: url(#ca-luz); stroke: #0c0d10; stroke-width: 3; }
-.ca-tronco { fill: url(#ca-luz2); stroke: #0c0d10; stroke-width: 3; }
-.ca-ojos, .ca-hueco { fill: #15171d; } .ca-labio { fill: none; stroke: #15171d; stroke-width: 4.5; stroke-linecap: round; }
-.ca-lejos .ca-bl { stroke: #b4bccc; } .ca-lejos .ca-zap { stroke: #b53804; }
-.ca-sombra { fill: #fff; opacity: .1; }
-.ca-lupa .ca-aro { fill: rgba(47,123,255,.08); stroke: #2f7bff; stroke-width: 11; filter: drop-shadow(0 0 7px #4c93ff); } .ca-mango { fill: none; stroke: #2f7bff; stroke-width: 17; stroke-linecap: round; }
+/* El monigote (monigote/): silueta plana de un color. El neón va en lo que le rodea. */
+.ca-mo, .mo-ico { color: #fff; } .mo-ico { color: inherit; }
+.ca-mo path, .mo-ico path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; } .ca-mo circle, .mo-ico circle { fill: currentColor; stroke: none; }
+.ca-eco { color: var(--ca); }
+.ca-luz path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.ca-plato { filter: drop-shadow(0 0 5px var(--ca)); }
+.ca-plato path { stroke: #4c9aff; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.ca-plato .n { fill: #07132e; } .ca-plato .f { stroke: #a9d0ff; stroke-width: 5; } .ca-plato .c { stroke: #a9d0ff; fill: #1c4fa8; }
+.ca-anillo { fill: none; stroke: var(--ca); stroke-width: 3; opacity: .22; } .ca-anillo.on { stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100; opacity: 1; filter: drop-shadow(0 0 6px var(--ca)); }
 .ca-reflejo { fill: none; stroke: #fff; stroke-opacity: .85; stroke-width: 6; stroke-linecap: round; }
-/* Running: estela de velocidad */
-.ca-eco { fill: #fc4c02; stroke: #fc4c02; stroke-width: 15; stroke-linecap: round; stroke-linejoin: round; } .ca-eco path { fill: none; }
-.ca-piso path { fill: none; stroke: #3a3c45; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 34 22; }
 .ca-cancelar { margin-top: 6px; padding: 9px 22px; border-radius: 99px; background: #1d1f26; border: 1px solid #3a3d47; color: #fff; font-size: 14px; font-weight: 700; }
 .ca-cancelar:active { background: #2a2d36; }
-/* Fuerza: monta la barra y la levanta */
-.ca-barra, .ca-poste { fill: none; stroke: #c9ced9; stroke-linecap: round; } .ca-poste { stroke: #4a4d59; stroke-width: 9; }
-.ca-gesto path, .ca-gesto rect { fill: none; stroke: #15171d; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; } .ca-gesto rect { fill: #fff; stroke-width: 1.6; }
-.ca-suelo { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
-.ca-sudor { fill: #22b8ff; transition: opacity .2s; }
+.ca-sudor { fill: var(--ca); transition: opacity .2s; }
 .ca-sudor ellipse { animation: caGota 1s ease-in infinite; }
 .ca-sudor ellipse:nth-child(2) { animation-delay: .5s; }
 @keyframes caGota { 0% { transform: translateY(-2px); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(14px); opacity: 0; } }
