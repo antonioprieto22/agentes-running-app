@@ -225,6 +225,110 @@
   // Detalle de una sesión para mostrar: sin las marcas internas del ajuste ni cómo era antes.
   const limpiarDetalle = d => String(d || '').split(/\s+·\s+/).filter(p => !/ajuste carga externa/i.test(p)).join(' · ');
 
+  // Detalle sin abreviaturas ni jerga: «1.5 km descal.» → «1,5 km enfriamiento», «rec. 2 min» → «descanso 2 min», «Z2» → «Zona 2».
+  const miles = n => String(n).replace(/\B(?=(\d{3})+$)/g, '.');
+  const textoClaro = d => String(d || '')
+    .replace(/(^|[^\p{L}])(?:descal|enfr)(?![\p{L}])\.?/giu, '$1enfriamiento').replace(/(^|[^\p{L}])(?:cal|calent)(?![\p{L}])\.?/giu, '$1calentamiento')
+    .replace(/(^|[^\p{L}])(?:recuperaci[oó]n|recup\.?|rec\.?):?\s+(?=\d)/giu, '$1descanso ')
+    .replace(/\bZ([1-5])(?:\s*[–-]\s*Z?([1-5]))?\b/g, (_, a, b) => `Zona ${a}${b ? '–' + b : ''}`).replace(/\baprox\./gi, 'aprox')
+    .replace(/(\d)\s*-\s*(?=\d)/g, '$1–').replace(/(\d)[.,]0(?=\s*km\b)/g, '$1').replace(/(\d)\.(\d{1,2})(?=\s*km\b)/g, '$1,$2')
+    .replace(/\b(\d{1,3})\.?(\d{3})\s*m\b/g, (_, a, b) => `${a}.${b} m`)
+    .replace(/(descanso )(\d{1,2}):(\d{2})(?!\d|–)/gi, (_, t, m, s) => `${t}${+m} min${+s ? ` ${+s} s` : ''}`);
+  // Separa por « + » y « · » sin romper los paréntesis.
+  function trozosDetalle(d) {
+    const out = []; let n = 0, ini = 0;
+    for (let i = 0; i < d.length; i++) {
+      if (d[i] === '(') n++; else if (d[i] === ')') n = Math.max(0, n - 1);
+      else if (!n && (d[i] === '+' || d[i] === '·') && d[i - 1] === ' ' && d[i + 1] === ' ') { out.push(d.slice(ini, i)); ini = i + 1; }
+    }
+    return [...out, d.slice(ini)].map(x => x.trim()).filter(Boolean);
+  }
+  // Una sesión del plan en bloques fáciles de leer: { bloques: [{ tipo, nombre, dato, nota }], notas: [] }.
+  // «dato» es siempre la cifra que manda (distancia, series, ritmo o límite de pulso); lo que no tiene cifra va a notas.
+  const FC_RE = /\bfc\b|\bppm\b|\bpulso|pulsaciones/i;
+  const RITMO_RE = /(\d{1,2}:\d{2}(?:–\d{1,2}:\d{2})?)\s*(?:min)?\s*\/\s*km/i;
+  const frase = s => {
+    const t = s.replace(/\(\s*\)/g, ' ').replace(/\s*\(([^()]*)\)?/g, ' · $1').replace(/\)/g, ' ').replace(/\ba ritmo (?=zona)/gi, 'en ')
+      .replace(/\s{2,}/g, ' ').replace(/(?:\s+(?:a|en|de|a ritmo|ritmo))+(?=\s*(?:·|$))/gi, '').replace(/^(?:de|a|en(?! zona))\s+/i, '').replace(/(?:\s*·)+\s*/g, ' · ').replace(/^[\s·:,-]+|[\s·:,-]+$/g, '');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
+  function bloqueFC(p) {
+    const nums = [...p.matchAll(/\b(\d{3})(?:–(\d{3}))?\b/g)];
+    if (!nums.length) return null;
+    const dato = m => m[2] ? `${m[1]}–${m[2]} ppm` : `≤ ${m[1]} ppm`;
+    const extra = nums[1] ? `Nunca por encima de ${nums[1][2] || nums[1][1]} ppm` : nums[0][2] ? `Si pasas de ${nums[0][2]}, afloja` : 'Si lo superas, baja el ritmo';
+    return { tipo: 'fc', nombre: 'Límite de pulso', dato: dato(nums[0]), nota: extra };
+  }
+  const minTxt = t => { const [m, s] = t.split(':'); return +s ? t + ' min' : `${+m} min`; };
+  function bloqueRun(p) {
+    const n = norm(p), fuera = p.replace(/\([^)]*\)?/g, x => ' '.repeat(x.length));   // la cifra que manda no está entre paréntesis
+    const quita = m => p.slice(0, m.index) + ' ' + p.slice(m.index + m[0].length);
+    const se = fuera.match(/(\d+)\s*[x×]\s*(\d[\d.,]*(?::\d{2})?)\s*(km|min|m|s)?(?![\p{L}\d])/iu) || fuera.match(/(\d+)\s+progresivos\s+de\s+(\d+)\s*(m|s)/i);
+    if (se) {
+      let resto = quita(se);
+      const prog = /progresiv/.test(n), ri = resto.match(RITMO_RE) || resto.match(/\ba\s+(?:ritmo\s+)?(\d{1,2}:\d{2}(?:–\d{1,2}:\d{2})?)/i);
+      if (ri) resto = resto.slice(0, ri.index) + ' ' + resto.slice(ri.index + ri[0].length);
+      const u = se[3] ? ' ' + se[3].toLowerCase() : '';
+      return { tipo: 'serie', nombre: prog ? 'Progresivos' : 'Series', dato: `${se[1]} × ${/^\d{4,}$/.test(se[2]) ? miles(se[2]) : se[2]}${u}`,
+        nota: [ri && `A ${ri[1]} min/km`, frase(resto)].filter(Boolean).join(' · ') };
+    }
+    const ri = p.match(RITMO_RE), sin = ri ? p.slice(0, ri.index) + ' ' + p.slice(ri.index + ri[0].length) : p;
+    const fuera2 = sin.replace(/\([^)]*\)?/g, x => ' '.repeat(x.length));
+    const c = fuera2.match(/(?<![:\d–])(\d+(?:,\d+)?)\s*km(?![\p{L}\d])/iu) || fuera2.match(/(?<![\d:~–])(\d{1,3}:\d{2})(?![\d:–])/) || fuera2.match(/(?<!\d)(\d+(?:–\d+)?)\s*min\b/i);
+    const obj = n.match(/^objetivo\D*(~?\d[\d:]*)/);
+    if (obj) return { tipo: 'obj', nombre: 'Objetivo', dato: obj[1], nota: '' };
+    if (!c) return ri ? { tipo: 'ritmo', nombre: 'Ritmo', dato: ri[1] + ' /km', nota: frase(sin.replace(/\britmo\b/i, '').replace(/\baprox\b/i, 'aproximado')) } : null;
+    const dato = /km/i.test(c[0]) ? c[1] + ' km' : /:/.test(c[1]) ? minTxt(c[1]) : c[1] + ' min';
+    const resto = sin.slice(0, c.index) + ' ' + sin.slice(c.index + c[0].length);
+    if (/calentamiento/.test(n)) return { tipo: 'cal', nombre: 'Calentamiento', dato, ritmo: ri?.[1], nota: frase(resto.replace(/calentamiento/i, ' ')) };
+    if (/enfriamiento/.test(n)) return { tipo: 'enf', nombre: 'Enfriamiento', dato, ritmo: ri?.[1], nota: frase(resto.replace(/enfriamiento/i, ' ')) };
+    if (/\btotal(es)?\b/.test(n)) return { tipo: 'total', nombre: 'Distancia total', dato, ritmo: ri?.[1], nota: frase(resto.replace(/\btotal(es)?\b/i, ' ')) };
+    const fin = /\bfinal(es)?\b/.test(n);
+    return { tipo: 'carrera', nombre: fin ? 'Tramo final' : 'Carrera', dato, ritmo: ri?.[1], nota: frase(fin ? resto.replace(/\bfinal(es)?\b/i, ' ') : resto) };
+  }
+  function bloqueFuerza(p, tiempo) {
+    const n = norm(p), fin = /^(finisher|final)\b/.test(n), tipo = fin ? 'fin' : 'ejer', limpio = p.replace(/^(finisher|final)\b:?\s*/i, '');
+    const ro = p.match(/(\d+)\s*rondas?(?:\s*[x×]\s*(\d+\s*s))?/i);
+    if (ro) return { tipo: 'ronda', nombre: ro[2] ? 'Circuito' : 'Rondas', dato: ro[2] ? `${ro[1]} × ${ro[2]}` : ro[1], nota: frase(p.replace(ro[0], '')) };
+    const m = limpio.match(/(\d+)\s*[x×]\s*(\d+(?:–\d+)?)\s*(s|min|m)?(?![\p{L}\d])\s*(\/\s*pierna|\/\s*lado|\(total\))?/iu);
+    if (m) return { tipo, nombre: frase(limpio.replace(m[0], ' ')), dato: `${m[1]} × ${m[2]}${m[3] ? ' ' + m[3] : ''}`,
+      nota: [fin && 'Para terminar', m[4] && (/total/.test(m[4]) ? 'En total' : 'Por ' + m[4].replace(/[/\s]/g, ''))].filter(Boolean).join(' · ') };
+    const s = /parada/.test(n) ? null : limpio.match(/(\d+)\s*(s|min)\b/i);
+    if (s) return { tipo, nombre: frase(limpio.replace(s[0], ' ')), dato: `${s[1]} ${s[2]}`, nota: fin ? 'Para terminar' : '' };
+    if (/^(sin|enfasis|carga|solo|evitar|ojo|con|descarga|trabajo|descanso|test|objetivo)\b/.test(n)) return null;
+    return { tipo, nombre: frase(limpio), dato: tiempo || '', nota: fin ? 'Para terminar' : '' };
+  }
+  function bloquesSesion(x) {
+    const fuerza = /fuerza/.test(norm(x.sesion)), notas = [], bloques = [];
+    let d = textoClaro(limpiarDetalle(x.detalle)).replace(/\bpor bloques:\s*/i, '').replace(/(km totales):\s*/i, '$1 · ');
+    const fcs = [];
+    if (!fuerza) d = d.replace(/\(([^()]*)\)/g, (t, dentro) => (FC_RE.test(dentro) && /\d{3}/.test(dentro) && !/\d\s*km/i.test(dentro) && (fcs.push(dentro), true)) ? '' : t);
+    const partes = trozosDetalle(d), tiempo = fuerza && (d.match(/rondas?\s*[x×]\s*(\d+\s*s)\b/i) || [])[1];
+    for (const p of partes) {
+      if (!fuerza && FC_RE.test(p) && !/\d\s*km|\d\s*[x×]\s*\d/i.test(p.replace(/\([^)]*\)?/g, ''))) {
+        const b = bloqueFC(p + ' ' + fcs.splice(0).join(' '));
+        if (b) { bloques.push(b); const extra = p.match(/\(([^)]*)\)/); if (extra) notas.push(frase(extra[1])); continue; }
+      }
+      const b = /^test de/i.test(p) ? null : fuerza ? bloqueFuerza(p, tiempo) : bloqueRun(p);
+      if (b) bloques.push(b); else notas.push(frase(p));
+    }
+    for (const f of fcs) if (!bloques.some(b => b.tipo === 'fc')) { const b = bloqueFC(f); if (b) bloques.push(b); }
+    // Una sola carrera continua: el ritmo merece su propia fila. Si hay varios tramos, cada uno lleva el suyo en la nota.
+    const tramos = bloques.filter(b => ['carrera', 'serie', 'total'].includes(b.tipo) && b.tipo !== 'total');
+    for (const b of [...bloques]) {
+      if (!b.ritmo) continue;
+      if (['carrera', 'total'].includes(b.tipo) && tramos.length <= 1 && !bloques.some(k => k.tipo === 'ritmo' || k.tipo === 'cal'))
+        bloques.splice(bloques.indexOf(b) + 1, 0, { tipo: 'ritmo', nombre: 'Ritmo', dato: b.ritmo + ' /km', nota: '' });
+      else b.nota = [`A ${b.ritmo} min/km`, b.nota].filter(Boolean).join(' · ');
+      delete b.ritmo;
+    }
+    const tot = bloques.find(b => b.tipo === 'total');
+    if (tot && !tramos.length) tot.nombre = 'Distancia';
+    // El límite de pulso siempre cierra la lista: es lo que se programa en el reloj.
+    const fc = bloques.filter(b => b.tipo === 'fc').slice(0, 1);
+    return { bloques: [...bloques.filter(b => b.tipo !== 'fc'), ...fc], notas: notas.filter(Boolean) };
+  }
+
   // Otra actividad clasificada como deporte: sustituye a la fuerza de ese día, si no la del anterior y si no la del siguiente.
   // ocupadas: fechas cuya fuerza ya está hecha o sustituida. Devuelve la fila del plan o null (= actividad extra).
   function fuerzaASustituir(plan, fecha, ocupadas = []) {
@@ -300,10 +404,14 @@
   function kmPlan(x) {
     // Sin lo que había antes de un ajuste: «(era series: 2×2000 m …)» no cuenta.
     const d = norm(`${x.sesion} ${x.detalle}`).replace(/\(era [^)]*\)/g, '');
-    const km = d.match(/(\d+(?:[.,]\d+)?)\s*km/);
-    if (km) return +km[1].replace(',', '.');
+    const n = t => +t.replace(',', '.'), tot = d.match(/(\d+(?:[.,]\d+)?)\s*km\s+totales/);
+    if (tot) return n(tot[1]);
     let reps = 0;
-    for (const m of d.matchAll(/(\d+)\s*[x×]\s*(\d+)\s*m\b/g)) reps += (+m[1] * +m[2]) / 1000;
+    for (const m of d.matchAll(/(\d+)\s*[x×]\s*(\d+(?:\.\d{3})?)\s*m\b/g)) reps += (+m[1] * +m[2].replace('.', '')) / 1000;
+    const kms = [...d.matchAll(/(\d+(?:[.,]\d+)?)\s*km/g)].map(m => n(m[1]));
+    // «2 km cal. + 3×1.000 m + 1.5 km descal.»: se suma todo, no solo el calentamiento.
+    if (kms.length && reps && /\d\s*km\s+(?:de\s+)?(?:cal|descal|enfr)/.test(d)) return Math.round((reps + kms.reduce((a, b) => a + b, 0)) * 10) / 10;
+    if (kms.length) return kms[0];
     const mins = [...d.matchAll(/(\d+):00/g)].map(m => +m[1]);
     if (reps) return Math.round((reps + mins.reduce((a, b) => a + b, 0) / 7) * 10) / 10;
     return mins.length ? Math.round(mins[0] / 7.3 * 10) / 10 : 0;
@@ -341,7 +449,7 @@
 
   // ---------- Tarjeta principal: la última actividad hecha manda en pantalla hasta 12 h antes de la siguiente ----------
   // siguientes = fechas del plan de ese tipo (running o fuerza); hora = hora habitual de entreno; ahora = "AAAA-MM-DD HH:MM".
-  function logroVigente({ fecha, siguientes, hora = '14:00', ahora }) {
+  function logroVigente({ fecha, siguientes, hora = '12:00', ahora }) {
     const sig = siguientes.filter(f => f > fecha).sort()[0];
     return !sig || ts(ahora.replace(' ', 'T')) < ts(`${sig}T${hora}`) - 12 * 36e5;
   }
@@ -462,6 +570,6 @@
     logroVigente, mesPorCerrar, semanasMes, erroresMes, fuerzaMes, implantarMes, mesMas,
     norm, actividadDe, esRutina, rutinaDePlan, valorarSesion, rpePorFc, GRUPO,
     CONFIG, conConfig, MARCA, TEST, nombreNivel, detectarCargaExterna, ajustarPlan, aplicarCambios, sinPiernas, testCarga, mensajeAjuste, resumenCambio,
-    limpiarDetalle, fuerzaASustituir, fuerzaDeStrava, moverRunning, cambiarFilas,
+    limpiarDetalle, textoClaro, bloquesSesion, fuerzaASustituir, fuerzaDeStrava, moverRunning, cambiarFilas,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
