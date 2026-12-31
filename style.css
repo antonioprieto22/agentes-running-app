@@ -1093,23 +1093,33 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 .pers-op:disabled { opacity: .45; }
 .pers-op:not(:disabled):active { transform: scale(.98); }
 
-/* Pantallas de carga APEX: caja negra en el centro de la pantalla, monigote blanco con la animación de la sección y el rótulo en la tipografía del logo */
+/* Pantallas de carga APEX: caja negra en el centro con una línea, rueda o barra de neón del color de la sección */
 .carga-apex { position: fixed; inset: 0; z-index: 97; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 30%, transparent);
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); opacity: 0; transition: opacity .3s; --ca: #2f7bff; }
 .carga-apex.libre { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
 .carga-apex.on { opacity: 1; }
-.ca-calienta, .ca-corre { --ca: #ff5a14; } .ca-monta, .ca-levanta { --ca: #b45cff; }
+.ca-run { --ca: #ff5a14; } .ca-fz { --ca: #a855f7; }
 .carga-apex.aparte { opacity: 0; pointer-events: none; }
-.ca-caja { --text: #fff; --muted: #a4a7b0; --line: #2b2d34; --f-txt: #a68bd8;   /* siempre oscura: el monigote es blanco también en modo claro */
+.ca-caja { --text: #fff; --muted: #a4a7b0; --line: #2b2d34; --f-txt: #a68bd8;   /* siempre oscura, también en modo claro */
   display: grid; justify-items: center; gap: 8px; min-width: min(270px, 84vw); padding: 20px 26px 18px; border-radius: 28px; background: #0c0d10;
   box-shadow: 0 22px 60px rgba(0,0,0,.42), 0 0 0 1px var(--line), 0 0 34px color-mix(in srgb, var(--ca) 26%, transparent);
   transform: scale(.9); transition: transform .4s cubic-bezier(.16,1,.3,1); pointer-events: auto; }
 .carga-apex.on .ca-caja { transform: scale(1); }
-.ca-svg { width: 164px; height: 164px; overflow: visible; stroke: none; }
-.ca-nutri .ca-svg, .ca-calienta .ca-svg, .ca-corre .ca-svg, .ca-monta .ca-svg, .ca-levanta .ca-svg { width: min(300px, 76vw); height: auto; }
-.ca-nutri .ca-svg { overflow: hidden; }
-.ca-lupa .ca-caja { padding: 12px 12px 18px; }
-.ca-lupa .ca-svg { width: min(330px, 84vw); height: auto; aspect-ratio: 4 / 3; margin-bottom: 4px; }
+.ca-foto { position: relative; width: min(330px, 80vw); aspect-ratio: 4 / 3; margin-bottom: 6px; border-radius: 18px; overflow: hidden; background: #14161c; }
+.ca-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ca-foto p { margin: 0; padding: 20px; height: 100%; display: grid; place-items: center; text-align: center; font-size: 17px; line-height: 1.5; color: #eef2fb; white-space: pre-line; }
+.ca-scan { position: absolute; left: 0; right: 0; top: 0; height: 100%; animation: caScan 1.7s ease-in-out infinite alternate; }
+.ca-scan::before { content: ''; position: absolute; left: 3%; right: 3%; top: -2px; height: 4px; border-radius: 4px; background: #dbe9ff; box-shadow: 0 0 6px 2px var(--ca), 0 0 22px 7px color-mix(in srgb, var(--ca) 75%, transparent); }
+@keyframes caScan { from { transform: translateY(5%); } to { transform: translateY(95%); } }
+.carga-apex.hecho .ca-scan, .carga-apex.error .ca-scan { display: none; }
+.ca-aro { width: 118px; height: 118px; margin: 4px 0 8px; overflow: visible; fill: none; stroke: none; } .ca-nutri .ca-aro { width: 72px; height: 72px; }
+.ca-aro circle { fill: none; stroke: color-mix(in srgb, var(--ca) 20%, transparent); stroke-width: 8; }
+.ca-aro .on { stroke: var(--ca); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transform: rotate(-90deg); transform-origin: 50% 50%; filter: drop-shadow(0 0 5px var(--ca)); }
+.ca-aro path { fill: none; stroke: #fff; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 60; stroke-dashoffset: 60; opacity: 0; transition: stroke-dashoffset .35s, opacity .1s; }
+.hecho .ca-aro path { stroke-dashoffset: 0; opacity: 1; }
+.ca-rueda .ca-tit em.ok { display: none; }
+.ca-via { width: min(270px, 70vw); height: 12px; margin: 10px 0 12px; border-radius: 12px; background: color-mix(in srgb, var(--ca) 18%, #16181f); }
+.ca-via i { display: block; width: 0; height: 100%; min-width: 12px; border-radius: 12px; background: linear-gradient(90deg, color-mix(in srgb, var(--ca) 70%, #000), var(--ca) 60%, color-mix(in srgb, var(--ca) 55%, #fff)); box-shadow: 0 0 8px var(--ca), 0 0 20px color-mix(in srgb, var(--ca) 60%, transparent); }
 .ca-tit { display: flex; align-items: baseline; font-size: 25px; font-weight: 900; font-style: italic; letter-spacing: .14em; padding-left: .14em; color: #fff; line-height: 1.1; }
 .ca-tit em { color: var(--ca); } .carga-apex.error .ca-tit { color: #ff5c7a; font-size: 20px; }
 .ca-tit i { font-style: italic; display: inline-block; transform: skewX(-10deg); animation: caLetra .55s cubic-bezier(.16,1,.3,1) both; }
@@ -1121,22 +1131,8 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 @keyframes caLetra { 0% { opacity: 0; transform: translateX(-26px) skewX(-30deg); filter: blur(4px); } 100% { opacity: 1; transform: translateX(0) skewX(-10deg); filter: blur(0); } }
 @keyframes caPunto { 50% { opacity: .25; } }
 @keyframes caOk { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
-/* El monigote (monigote/): silueta plana de un color. El neón va en lo que le rodea. */
-.ca-mo, .mo-ico { color: #fff; } .mo-ico { color: inherit; }
-.ca-mo path, .mo-ico path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; } .ca-mo circle, .mo-ico circle { fill: currentColor; stroke: none; }
-.ca-eco { color: var(--ca); }
-.ca-luz path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.ca-plato { filter: drop-shadow(0 0 5px var(--ca)); }
-.ca-plato path { stroke: #4c9aff; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-.ca-plato .n { fill: #07132e; } .ca-plato .f { stroke: #a9d0ff; stroke-width: 5; } .ca-plato .c { stroke: #a9d0ff; fill: #1c4fa8; }
-.ca-anillo { fill: none; stroke: var(--ca); stroke-width: 3; opacity: .22; } .ca-anillo.on { stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100; opacity: 1; filter: drop-shadow(0 0 6px var(--ca)); }
-.ca-reflejo { fill: none; stroke: #fff; stroke-opacity: .85; stroke-width: 6; stroke-linecap: round; }
 .ca-cancelar { margin-top: 6px; padding: 9px 22px; border-radius: 99px; background: #1d1f26; border: 1px solid #3a3d47; color: #fff; font-size: 14px; font-weight: 700; }
 .ca-cancelar:active { background: #2a2d36; }
-.ca-sudor { fill: var(--ca); transition: opacity .2s; }
-.ca-sudor ellipse { animation: caGota 1s ease-in infinite; }
-.ca-sudor ellipse:nth-child(2) { animation-delay: .5s; }
-@keyframes caGota { 0% { transform: translateY(-2px); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(14px); opacity: 0; } }
 /* Crear ruta (Running): mapa con alternativas y salto a Google Maps */
 .ruta-ent { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
 .ruta-ent .chips { flex-wrap: nowrap; }

@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.39.0';
+const VERSION = '2.40.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -304,7 +304,7 @@ function render() {
   setTimeout(() => celebrarPendientes(fecha), 350);
 }
 
-const ICON_RUN = '<svg viewBox="38 28 340 340"><g class="mo-ico"><path stroke-width="25" d="M219.8 139.3L170.4 165.5L194.8 211.5M219.8 139.3L261.4 176.7L302.4 144.7"/><path stroke-width="32" d="M93.6 298.2L171.5 295.5L200 225L269.4 255.9L258.6 333.2"/><path stroke-width="54" d="M219.8 139.3L200 225"/><circle cx="240.8" cy="72.3" r="31"/></g></svg>';   // silueta de monigote/monigote-corriendo.svg
+const ICON_RUN = '<svg viewBox="0 0 24 24"><circle cx="14" cy="4.5" r="1.8"/><path d="M8 21l3-6 3 2v4M6 12l3-4 4 1 2 4 3 1M11 15l-2-3"/></svg>';
 const ICON_X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
 
@@ -979,7 +979,7 @@ async function disenarRutas() {
   const v = num($('#ruta-v').value), km = rutaSt.modo === 'min' ? v / ritmoSuave() : v;
   if (km < 1 || km > 45) return toast('Indica entre 1 y 45 km');
   localStorage.setItem('rutaKm', r1(km));
-  const ca = cargaApex('corre', 'Diseñando', { cancelar: true, sub: `Buscando rutas de ${kmTxt(r1(km))} km…` });
+  const ca = cargaApex('run', 'rueda', 'Diseñando', { cancelar: true, sub: `Buscando rutas de ${kmTxt(r1(km))} km…` });
   try {
     const [LF, origen] = await conCancel(Promise.all([cargarLeaflet(), rutaSt.origen || posicion()]), ca.senal);
     rutaSt.origen = origen;
@@ -1608,7 +1608,7 @@ const cuentaFz = s => !pendienteFz(s) && valorarFz(s).estado !== 'parcial';   //
 const fzOk = () => memoizar('fzOk', (D.fuerza?.text || '') + (D.plan?.text || ''), () => new Set(fzRows().filter(cuentaFz).flatMap(s => [s.fecha, fechaPlanFz(s)])));
 const ESTADO_FZ = { prevista: ['ok', 'Rutina prevista'], cumple: ['ok', 'Cumple el día'], parcial: ['mid', 'Parcial: no llega'], extra: ['ok', 'Actividad extra'] };
 const MINI = {
-  run: '<svg viewBox="38 28 340 340" class="mini-ico"><g class="mo-ico"><path stroke-width="25" d="M219.8 139.3L170.4 165.5L194.8 211.5M219.8 139.3L261.4 176.7L302.4 144.7"/><path stroke-width="32" d="M93.6 298.2L171.5 295.5L200 225L269.4 255.9L258.6 333.2"/><path stroke-width="54" d="M219.8 139.3L200 225"/><circle cx="240.8" cy="72.3" r="31"/></g></svg>',
+  run: '<svg viewBox="0 0 24 24" class="mini-ico"><circle cx="15" cy="4" r="2" class="f"/><path d="M13.5 7.5l-3 6 3.5 2.5-1.5 5M10.5 13.5l-4 2-2.5-1M7.5 10l3.5-2.5 3.5 1.5 2 3"/></svg>',
   fuerza: '<svg viewBox="0 0 24 24" class="mini-ico"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
 };
 function semanaHTML(hoy) {
@@ -1725,16 +1725,15 @@ function verLogroFuerza(ev, lg, d) {
   $('#cb-reclas')?.addEventListener('click', () => { cerrar(); pantallaClasificar(lg.s, 1); });
 }
 // Análisis de una sesión recién guardada: se valora frente al plan (RG.valorarSesion, al instante y sin IA) y se abre el resultado;
-// si es de hoy, antes se celebra. La espera es solo la de la animación.
+// si es de hoy, antes se celebra. La espera es solo la de la rueda.
 let analizandoFz = false;
 async function analizarFuerza(s) {
   const nueva = s.fecha === ahora().fecha && !celebrados.has(refFz(s));
   if (nueva) marcarCelebrado(refFz(s));                     // la celebración va después del análisis, no al repintar
   analizandoFz = true;
   if (seccion !== 'fuerza') irA('fuerza', 'left'); else render();
-  const ca = cargaApex('levanta', 'Analizando', { sub: 'Vamos…', cancelar: true });
-  try { await conCancel(dormir(3000), ca.senal); await ca.fin(true, 'Analizado'); }
-  catch { analizandoFz = false; return; }
+  const ca = cargaApex('fz', 'rueda', 'Analizando', { sub: s.rutina });
+  await dormir(1300); await ca.fin(true, 'Analizado');
   analizandoFz = false;
   const lg = logroFuerza(fzRows(), s.fecha), abrir = () => lg && verLogroFuerza(null, lg, s.fecha);
   if (nueva) celebrarFuerza(s, abrir); else abrir();
@@ -1784,227 +1783,41 @@ function ultimaSyncStrava() {
 let syncEnCurso = false;
 let abrirTrasCelebrar = null;   // ref de la carrera recién sincronizada: tras su celebración se abre analizada
 const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando la conexión'], [/sincronizar/i, 'Importando de Strava'], [/guardar|commit|push|post/i, 'Guardando tus actividades']];
-// ---------- Pantallas de carga APEX (una animación por sección, con la tipografía del logo) ----------
-// El monigote de monigote/ es siempre el protagonista, sobre caja negra y en el centro de la pantalla, con toques de neón: azul (nutrición), naranja (running) y morado (fuerza).
-// Nutrición: en primer plano y de frente se come lo que toca según la comida (CA_COMIDAS); al analizar ('lupa'), de espaldas y pegado a la lupa.
-// Running: calienta mientras guarda o sincroniza ('calienta') y corre con estela mientras analiza ('corre'); al terminar, sale de la pantalla.
-// Fuerza: monta discos en la barra mientras guarda o sincroniza ('monta') y la levanta con mucho esfuerzo mientras analiza ('levanta'); solo al terminar la sube por encima de la cabeza.
-// cargaApex(tipo, titulo, { sub, pct, libre, cancelar, comida, foto, datos }) → { set(pct, sub), sub(txt), fin(ok, final) → Promise, senal, escribir() }.
+// ---------- Pantallas de carga APEX ----------
+// Caja negra en el centro con una pieza de neón del color de la sección (sec: nutri azul · run naranja · fz morado):
+//   linea = recorre la foto (o el texto escrito) mientras se analiza la comida · rueda = se carga al guardar comida y en los análisis · barra = progreso al sincronizar o guardar sesiones.
+// cargaApex(sec, forma, titulo, { sub, pct, libre, cancelar, foto, datos }) → { set(pct, sub), sub(txt), fin(ok, final) → Promise, senal, escribir() }.
 // cancelar: muestra el botón y corta la tarea con «senal»; escribir() lo retira cuando ya se está guardando.
 // Sin set() avanza solo (curva asintótica hasta ~92 %); con set() muestra el progreso real (p. ej. el sync de GitHub).
-// Comidas vistas de frente en un cuadro de 100×100. come = lo que desaparece · resto = lo que queda (hueso, corazón, envoltorio) · manos = por dónde se agarra · boc = altura hasta la que llega cada bocado, de arriba abajo; el último se lo acaba.
-const CA_COMIDAS = {
-  tostada: { mano: 90, boc: [29, 47, 66], come: '<path class="n" d="M12 38C4 18 26 8 50 8S96 18 88 38C86 45 84 47 84 54V86Q84 94 76 94H24Q16 94 16 86V54C16 47 14 45 12 38Z"/><path class="c" d="M37 44H61V66H37Z"/><path class="f" d="M30 26H34M64 24H68M30 80H34M66 78H70"/>' },
-  pollo: { mano: 108, boc: [10, 26, 43], resto: '<path class="n" d="M44 40V104C32 100 28 116 38 119C38 130 50 130 50 122C50 130 62 130 62 119C72 116 68 100 56 104V40Z"/>',
-    come: '<path class="n" d="M46 -10C18 -10 4 12 12 33C18 48 36 52 41 68Q50 74 59 68C64 54 84 48 89 29C95 6 74 -10 46 -10Z"/><path class="f" d="M27 20C29 10 35 5 43 3"/>' },
-  manzana: { mano: 98, boc: [47, 62, 78], resto: '<path class="n" d="M38 32C45 48 45 78 38 94Q50 101 62 94C55 78 55 48 62 32Q50 38 38 32Z"/><path class="f" d="M50 58V66"/><path class="n" d="M50 31C50 21 52 14 57 8"/>',
-    come: '<path class="n" d="M50 30C37 21 13 23 9 46C5 69 19 95 35 101C42 103 46 100 50 99C54 100 58 103 65 101C81 95 95 69 91 46C87 23 63 21 50 30Z"/><path class="f" d="M22 52C22 43 27 38 34 36"/>' },
-  hamburguesa: { mano: 92, boc: [27, 45, 64], come: '<path class="n" d="M9 78H91V84Q91 95 78 95H22Q9 95 9 84Z"/><path class="c" d="M10 68H90"/><path class="f" d="M8 56q7 7 14 0t14 0 14 0 14 0 14 0 14 0"/><path class="n" d="M8 46C8 18 28 6 50 6S92 18 92 46Z"/><path class="f" d="M38 22H42M58 20H62M50 33H54M70 32H74"/>' },
-  barrita: { mano: 98, boc: [11, 27, 43], encima: true, come: '<path class="n" d="M31 -4H69V76H31Z"/><path class="f" d="M43 10H46M56 20H59M43 32H46M56 42H59"/>',
-    resto: '<path class="n" d="M27 54L32 48L38 54L44 48L50 54L56 48L62 54L68 48L73 54V104L68 98L62 104L56 98L50 104L44 98L38 104L32 98L27 104Z"/><path class="f" d="M54 62L45 76H55L47 90"/>' },
-};
-const CA_PLATO = { desayuno: 'tostada', almuerzo: 'pollo', comida: 'pollo', merienda: 'manzana', cena: 'hamburguesa', snack: 'barrita' };
-// ---------- El personaje: monigote/ (de-pie.svg y corriendo.svg) ----------
-// Medidas y grosores copiados de esos SVG. Pictograma plano de un color (currentColor), sin cara, manos, pies ni contornos: no rediseñarlo (monigote/monigote-estilo.md).
-// El color de cada apartado va en lo que le rodea (neón), nunca en el cuerpo.
-// Postura: an = 1 de frente, 0 de perfil · inc = inclinación del tronco · cabeza = giro extra de la cabeza · br/pi = [atrás, delante] con ángulos [tramo 1, tramo 2]
-// en grados (0 = hacia abajo, + = hacia la derecha) · cad = cadera [x, y]; con «suelo», la y sale del pie más bajo · y = salto · manos/codo = manos en un punto fijo.
-const MO = { cabeza: 31, cuello: 70.2, torso: 88, brazo: [56, 52], pierna: [76, 78] };
-const caPunto = ([x, y], g, l) => [x + Math.sin(g * Math.PI / 180) * l, y + Math.cos(g * Math.PI / 180) * l];
-// Codo entre el hombro y la mano (s = hacia qué lado dobla); si la mano queda lejos, el brazo se estira hacia ella.
-function moCodo(a, b, s = 1) {
-  const [l1, l2] = MO.brazo; let dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1;
-  if (d > l1 + l2 - 0.5) { const k = (l1 + l2 - 0.5) / d; dx *= k; dy *= k; d *= k; }
-  const m = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - m * m));
-  return [[a[0] + dx / d * m - dy / d * h * s, a[1] + dy / d * m + dx / d * h * s], [a[0] + dx, a[1] + dy]];
-}
-const MO_PIE = [[-5, -3], [5, 3]], MO_BRAZOS = [[-34, -12], [34, 12]];   // de pie, como en el SVG
-function moHuesos(P) {
-  const an = P.an ?? 1, cad = [...P.cad];
-  const pi = (P.pi || MO_PIE).map(([a, b], i) => { const c = [cad[0] + (i ? 11 : -11) * an, 0], r = caPunto(c, a, MO.pierna[0]); return [c, r, caPunto(r, b, MO.pierna[1])]; });
-  if (P.suelo != null) cad[1] = P.suelo - 16 - Math.max(pi[0][2][1], pi[1][2][1]) - (P.y || 0);
-  pi.forEach(l => l.forEach(p => { p[1] += cad[1]; }));
-  const inc = P.inc || 0, pecho = caPunto(cad, 180 - inc, MO.torso * (P.torso || 1)), cab = caPunto(pecho, 180 - inc - (P.cabeza || 0), MO.cuello);
-  const br = (P.br || MO_BRAZOS).map(([a, b], i) => {
-    const h = [pecho[0] + (i ? 22 : -22) * an, pecho[1] - 10 * an], c = caPunto(h, a, MO.brazo[0]); let r = [h, c, caPunto(c, b, MO.brazo[1])];
-    const fijo = P.manos?.[i] || (P.agarra > 0.02 && !i ? r[2].map((v, n) => v + (pi[0][2][n] - v) * P.agarra) : null);   // agarra: la mano va al pie (cuádriceps)
-    if (fijo) r = [h, ...moCodo(h, fijo, P.codo?.[i] ?? 1)];
-    return r;
-  });
-  return { cad, pecho, cab, br, pi };
-}
-const moLinea = (g, p) => `<path stroke-width="${g}" d="M${p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}"/>`;
-const moBrazo = (h, i) => moLinea(25, h.br[i]);
-const moPinta = h => moBrazo(h, 0) + moLinea(32, h.pi[0]) + moLinea(54, [h.pecho, h.cad]) + moLinea(32, h.pi[1]) + moBrazo(h, 1)
-  + `<circle cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="${MO.cabeza}"/>`;
-// Trazo de neón: halo ancho y tenue, color y un núcleo casi blanco (sin filtros, para que vaya fluido en el móvil).
-const neon = (d, g = 6, color = 'var(--ca)') => [[g * 3, 0.13], [g * 1.9, 0.26], [g, 1]].map(([w, o]) => `<path stroke="${color}" stroke-width="${w}" opacity="${o}" d="${d}"/>`).join('') + `<path stroke="#fff" stroke-width="${g * 0.32}" opacity=".8" d="${d}"/>`;
-// Calentamiento: [segundos, postura según el tiempo]. Las posturas se enlazan suavizando cada ángulo.
-const CA_CALIENTA = [
-  [3.2, s => { const k = (1 - Math.cos(s * 6.2)) / 2, l = (a, b) => a + (b - a) * k; return { x: 200, an: 1, inc: 0, y: 20 * Math.sin(Math.PI * k), agarra: 0, br: [[l(-34, -146), l(-12, -160)], [l(34, 146), l(12, 160)]], pi: [[l(-5, -25), l(-3, -23)], [l(5, 25), l(3, 23)]] }; }],   // saltos de tijera
-  [3, s => { const a = Math.sin(s * 5.4), u = Math.max(0, a), v = Math.max(0, -a); return { x: 188, an: 0, inc: 3, y: 0, agarra: 0, br: [[-48 + 92 * u, 38 + 88 * u], [-48 + 92 * v, 38 + 88 * v]], pi: [[88 * v, -6 * v], [88 * u, -6 * u]] }; }],      // rodillas arriba
-  [2.8, s => ({ x: 196, an: 0, inc: 3, y: 0, agarra: 1, br: [[-50, 0], [82 + 3 * Math.sin(s * 3), 90 + 5 * Math.sin(s * 3)]], pi: [[-9, -158], [2, 0]] })],                                                                                          // estira cuádriceps
-  [2.8, s => { const b = 4 * Math.sin(s * 3.6); return { x: 150, an: 0, inc: 70 + b, y: 0, agarra: 0, br: [[-4, 2], [8, 14]], pi: [[33, -33], [33, 33]] }; }],                                                                                         // estira isquios
-];
-// Zancada de perfil: en la fase 0 es exactamente la de corriendo.svg y el resto del ciclo pasa por estas claves [fase, muslo, pierna].
-const CA_ZANCADA = [[0, 66, -8], [0.13, 40, 10], [0.25, 10, -10], [0.38, -18, -36], [0.5, -22, -88], [0.68, 10, -106], [0.85, 50, -62], [1, 66, -8]];
-function caZancada(f) {
-  const pierna = g => {
-    g = ((g % 1) + 1) % 1; const n = CA_ZANCADA.length - 1, i = Math.min(n - 1, CA_ZANCADA.findIndex((c, j) => j < n && g < CA_ZANCADA[j + 1][0]));
-    const en = j => { const v = Math.floor(j / n); const c = CA_ZANCADA[((j % n) + n) % n]; return [c[0] + v, c[1], c[2]]; }, [p0, p1, p2, p3] = [en(i - 1), en(i), en(i + 1), en(i + 2)], d = p2[0] - p1[0], t = (g - p1[0]) / d;
-    return [1, 2].map(k => { const m1 = (p2[k] - p0[k]) / (p2[0] - p0[0]) * d, m2 = (p3[k] - p1[k]) / (p3[0] - p1[0]) * d; return (2 * t ** 3 - 3 * t * t + 1) * p1[k] + (t ** 3 - 2 * t * t + t) * m1 + (3 * t * t - 2 * t ** 3) * p2[k] + (t ** 3 - t * t) * m2; });
-  };
-  const brazo = g => { const c = Math.cos(g * 2 * Math.PI); return [-7 + 55 * c, 78 + 50 * c]; };
-  return { an: 0, inc: 13, cabeza: 4.4, cad: [200, 225 - 7 * Math.cos(f * 4 * Math.PI) + 7], pi: [pierna(f + 0.5), pierna(f)], br: [brazo(f + 0.5), brazo(f)] };
-}
-// Texto escrito a mano → renglones para la animación de análisis.
-const caRenglones = t => {
-  const out = [];
-  for (const parte of String(t).split(/\n|,|;/).map(x => x.trim()).filter(Boolean)) {
-    let l = '';
-    for (const w of parte.split(/\s+/)) { if (l && (l + ' ' + w).length > 25) { out.push([l, !out.length || out.nueva]); out.nueva = false; l = w; } else l = l ? l + ' ' + w : w; }
-    out.push([l, out.nueva !== false]); out.nueva = true;
-  }
-  return out.slice(0, 7);
-};
-// Discos de la barra vistos de canto (alto · tono de neón). Los del suelo y los de la barra son los mismos.
-const CA_DISCOS = [[146, '#a33bff'], [128, '#b45cff'], [108, '#c583ff'], [88, '#d9b0ff']];
-const caDisco = (x, y, h, color, g = 20) => [[13, 0.14], [8, 0.25], [4.5, 1]].map(([w, o]) => `<rect x="${(x - g / 2).toFixed(1)}" y="${(y - h / 2).toFixed(1)}" width="${g}" height="${h}" rx="7" fill="${o === 1 ? '#1c0f33' : 'none'}" stroke="${color}" stroke-width="${w}" opacity="${o}"/>`).join('');
-const CA_ANIMO = ['Vamos…', '¡Aguanta!', 'Un poco más…', '¡Empuja!', 'Casi…'];
 const letrasApex = t => [...t].map((c, i) => `<i style="animation-delay:${(i * 0.05).toFixed(2)}s">${c === ' ' ? '&nbsp;' : esc(c)}</i>`).join('');
-function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancelar = false, comida = '', foto = '', datos = '' } = {}) {
-  const plt = CA_COMIDAS[CA_PLATO[comida] || 'manzana'], boc = [...plt.boc, 145];
+function cargaApex(sec, forma, titulo, { sub = '', pct = false, libre = false, cancelar = false, foto = '', datos = '' } = {}) {
   $('#carga-apex')?.remove();
   const el = document.createElement('div');
-  el.id = 'carga-apex'; el.className = `carga-apex ca-${tipo}${libre ? ' libre' : ''}`;
-  const escena = {
-    nutri: `<defs><mask id="ca-mask" maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140"><rect x="-20" y="-20" width="140" height="140" fill="#fff"/>
-        ${boc.map((y, i) => `<g data-b="${i}" fill="#000" visibility="hidden"><circle cx="50" cy="${y - 66}" r="60"/>${i === boc.length - 1 ? '<rect x="-20" y="-20" width="140" height="140"/>' : [-56, -34, -12, 12, 34, 56].map(g => `<circle cx="${(50 + 59 * Math.sin(g * Math.PI / 180)).toFixed(1)}" cy="${(y - 66 + 59 * Math.cos(g * Math.PI / 180)).toFixed(1)}" r="12"/>`).join('')}</g>`).join('')}</mask></defs>
-      <circle class="ca-anillo" cx="212" cy="118" r="98"/><circle class="ca-anillo on" cx="212" cy="118" r="98" pathLength="100" transform="rotate(-90 212 118)"/>
-      <g class="ca-mo"></g><g class="ca-plato">${plt.resto && !plt.encima ? plt.resto : ''}<g mask="url(#ca-mask)">${plt.come}</g>${plt.encima ? plt.resto : ''}</g>`,
-    lupa: `<defs><clipPath id="ca-marco"><rect width="300" height="225" rx="18"/></clipPath><clipPath id="ca-lente"><circle r="62"/></clipPath>
-        <linearGradient id="ca-brillo"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-        <g id="ca-lienzo"><rect width="300" height="225" fill="#1b1e26"/>${foto ? `<image href="${esc(foto)}" width="300" height="225" preserveAspectRatio="xMidYMid slice"/>`
-          : caRenglones(datos).map(([l, nueva], i) => `${nueva ? `<circle cx="24" cy="${31 + i * 27}" r="3.5" fill="#2f7bff"/>` : ''}<text x="38" y="${37 + i * 27}" fill="#eef2fb" font-size="17" font-weight="600">${esc(l)}</text>`).join('')}</g></defs>
-      <g clip-path="url(#ca-marco)"><use href="#ca-lienzo"/><rect width="300" height="225" fill="#000" opacity="${foto ? 0.3 : 0}"/>
-        <g class="ca-todo"><g class="ca-lupa"><g clip-path="url(#ca-lente)"><g class="ca-aumento"><use href="#ca-lienzo"/></g><rect class="ca-destello" x="-22" y="-90" width="44" height="180" fill="url(#ca-brillo)"/></g>
-            <g class="ca-luz">${neon('M46 50L68 73', 12)}${neon('M-62 0A62 62 0 1 1 62 0A62 62 0 1 1 -62 0Z', 8)}</g><path class="ca-reflejo" d="M-46 -16A49 49 0 0 1 -16 -46"/></g>
-          <g class="ca-mo" transform="translate(-90 25) scale(1.2)"></g></g></g>`,
-    calienta: `<g class="ca-luz">${neon('M70 397H330', 5)}</g><g class="ca-mo ca-eco" opacity=".28"></g><g class="ca-mo ca-eco" opacity=".5"></g><g class="ca-mo ca-yo"></g>`,
-    corre: `<defs><clipPath id="ca-caja"><rect x="-34" y="0" width="468" height="420"/></clipPath><linearGradient id="ca-vel"><stop offset="0" stop-color="#ff5a14" stop-opacity="0"/><stop offset="1" stop-color="#ff5a14"/></linearGradient></defs>
-      <g class="ca-luz ca-piso">${neon('M-20 402H420', 5)}</g><g clip-path="url(#ca-caja)"><g class="ca-rayas">${[[70, 7, 0.9], [112, 12, 1.25], [168, 6, 1.05], [214, 10, 1.4], [270, 6, 0.95], [326, 9, 1.2]].map(([y, h, v]) => `<rect data-v="${v}" y="${y}" width="170" height="${h}" rx="${h / 2}" fill="url(#ca-vel)"/>`).join('')}</g></g>
-      <g class="ca-huye"><g class="ca-mo ca-eco" opacity=".14"></g><g class="ca-mo ca-eco" opacity=".28"></g><g class="ca-mo ca-eco" opacity=".55"></g><g class="ca-mo ca-yo"></g></g>`,
-    monta: `<defs><clipPath id="ca-caja"><rect x="0" y="0" width="500" height="420"/></clipPath></defs><g clip-path="url(#ca-caja)"><g class="ca-luz">${neon('M10 397H490', 5)}</g><g class="ca-rack"></g><g class="ca-pila"></g><g class="ca-mo ca-yo"></g><g class="ca-lleva"></g><g class="ca-mo ca-manos"></g></g>`,
-    levanta: `<g class="ca-luz ca-suelo">${neon('M10 397H390', 5)}</g><g class="ca-luz ca-rayos" opacity="0">${[-64, -38, -13, 13, 38, 64].map(g => `<g transform="translate(200 60) rotate(${g})">${neon('M0 -62V-92', 6)}</g>`).join('')}</g><g class="ca-mo ca-yo"></g><g class="ca-hierro"></g><g class="ca-mo ca-manos"></g>
-      <g class="ca-sudor"><ellipse cx="-44" cy="-8" rx="4" ry="6.5"/><ellipse cx="44" cy="-14" rx="4" ry="6.5"/></g>`,
-  }[tipo];
-  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${{ nutri: '80 14 264 212', lupa: '0 0 300 225', calienta: '20 2 360 408', corre: '0 22 400 392', monta: '30 18 430 392', levanta: '-16 -62 432 472' }[tipo]}">${escena}</svg>
+  el.id = 'carga-apex'; el.className = `carga-apex ca-${sec} ca-${forma}${libre ? ' libre' : ''}`;
+  const pieza = {
+    linea: `<div class="ca-foto">${foto ? `<img src="${esc(foto)}" alt="">` : `<p>${esc(datos)}</p>`}<i class="ca-scan"></i></div>`,
+    rueda: '<svg class="ca-aro" viewBox="0 0 100 100"><circle cx="50" cy="50" r="42"/><circle class="on" cx="50" cy="50" r="42" pathLength="100"/><path d="M33 51L45 63L68 38"/></svg>',
+    barra: '<div class="ca-via"><i></i></div>',
+  }[forma];
+  el.innerHTML = `<div class="ca-caja">${pieza}
     <b class="ca-tit">${letrasApex(titulo.toUpperCase())}<em>…</em></b>
     <span class="ca-sub"><span class="ca-txt">${esc(sub)}</span>${pct ? '<b class="ca-pct">0 %</b>' : ''}</span>${cancelar ? '<button class="ca-cancelar">Cancelar</button>' : ''}</div>`;
   document.body.appendChild(el);
   // El análisis puede tardar: tocar fuera aparta la animación y sigue por detrás.
-  if (tipo === 'lupa') el.addEventListener('click', e => { if (e.target === el) el.classList.add('aparte'); });
+  if (forma === 'linea') el.addEventListener('click', e => { if (e.target === el) el.classList.add('aparte'); });
   requestAnimationFrame(() => el.classList.add('on'));
   const q = s => el.querySelector(s), t0 = performance.now(), ctl = new AbortController();
   q('.ca-cancelar')?.addEventListener('click', () => { vibrar(); ctl.abort(); quitar(0); });
-  let objetivo = 0, visto = 0, auto = true, acabando = false, final = null, vivo = true;   // final = instante del remate (fuerza)
-  // --- dibujo por sección ---
-  const bocados = [...el.querySelectorAll('#ca-mask [data-b]')], N = bocados.length;
-  const rastro = [];                 // calienta: últimas posturas, para la estela
-  let comido = 0, antes = t0;   // bocados dados: van a su ritmo y el último se guarda para el final
-  let postura = null, huida = null;   // calienta: postura suavizada · corre: instante en que sale de la pantalla
-  const lerp = (a, b, k) => a + (b - a) * k;
-  let subida = 0, desde = 0;   // levanta: 0 = suelo · 1 = hombros · 2 = por encima de la cabeza
-  const dibuja = (p, ahora) => {   // el primer fotograma puede llevar una hora anterior a t0: el tiempo nunca es negativo
-    const s = Math.max(0, ahora - t0) / 1000, dt = Math.max(0, Math.min(80, ahora - antes)); antes = ahora;
-    const suave = k => { const x = Math.max(0, Math.min(1, k)); return x * x * (3 - 2 * x); };
-    if (tipo === 'nutri') {   // de frente: solo sube la comida a la boca y mastica
-      comido = Math.min(acabando ? N : N - 1, comido + dt / (acabando ? 480 : 1000));
-      const i = Math.min(N - 1, Math.floor(comido)), f = comido >= N ? 1 : comido - i, espera = comido >= N - 1 && !acabando;   // f: sube · 0,42 muerde · baja y mastica
-      const cerca = espera || comido >= N ? 0 : f < 0.42 ? suave(f / 0.42) : 1 - suave((f - 0.42) / 0.4), fuera = comido >= N;
-      bocados.forEach((g, k) => g.setAttribute('visibility', k < i || fuera || (k === i && f >= 0.42) ? 'visible' : 'hidden'));
-      // Una mano sostiene la comida a un lado y la lleva a la cabeza, ladeada para morderla por arriba; el otro brazo queda como en el SVG de pie.
-      const K = 0.74, giro = -12 - 34 * cerca, by = i < N - 1 ? boc[i] : 66, baja = fuera ? suave((ahora - (postura ??= ahora)) / 420) : 0, mastica = !cerca || f > 0.42 ? Math.sin(ahora / 85) : 0;
-      const gira = ([x, y]) => { const g = giro * Math.PI / 180, a = (x - 50) * K, b = (y - 50) * K; return [a * Math.cos(g) - b * Math.sin(g), a * Math.sin(g) + b * Math.cos(g)]; };
-      const m = gira([50, by]), boca = [218 - m[0], 84 - m[1]], P = [lerp(292, boca[0], cerca), lerp(118, boca[1], cerca)], g = gira([50, plt.mano]);
-      q('.ca-plato').setAttribute('transform', `translate(${P[0].toFixed(1)} ${P[1].toFixed(1)}) rotate(${giro.toFixed(1)}) scale(${K}) translate(-50 -50)`);
-      q('.ca-plato').setAttribute('opacity', 1 - baja);
-      const h = moHuesos({ cad: [200, 225], manos: [null, [lerp(P[0] + g[0], 264.1, baja), lerp(P[1] + g[1], 224.4, baja)]], codo: [1, lerp(1, -1, baja)] }); h.cab[0] += 3 * cerca; h.cab[1] += 2 * cerca + mastica * 0.7;
-      q('.ca-mo').innerHTML = moPinta(h);
-      q('.ca-anillo.on').style.strokeDashoffset = 100 - p;
-    }
-    if (tipo === 'lupa') {   // de espaldas, pegado a la lupa: se acerca y mira despacio a los lados
-      const paso = [0, 1, 1, -1, -1, 0], u = Math.max(0, s - 1) / 1.15, n = Math.floor(u) % (paso.length - 1), mira = lerp(paso[n], paso[n + 1], suave((u % 1) * 1.25)), e = lerp(0.74, 1.04, suave(s / 1.3));
-      const L = [172 + 30 * mira, 82 + 3 * Math.sin(s * 1.3)], Z = 1.55;
-      q('.ca-todo').setAttribute('transform', `translate(150 232) scale(${e.toFixed(3)}) translate(-150 -232)`);
-      q('.ca-lupa').setAttribute('transform', `translate(${L[0].toFixed(1)} ${L[1].toFixed(1)})`);
-      q('.ca-aumento').setAttribute('transform', `scale(${Z}) translate(${(-L[0]).toFixed(1)} ${(-L[1]).toFixed(1)})`);
-      q('.ca-destello').setAttribute('transform', `rotate(24) translate(${(-130 + ((s * 0.42) % 1) * 260).toFixed(1)} 0)`);
-      const h = moHuesos({ cad: [200, 225], inc: 4 * mira, cabeza: 4 * mira, manos: [null, [(L[0] + 68 + 90) / 1.2, (L[1] + 74 - 25) / 1.2]], codo: [1, 1] });
-      q('.ca-mo').innerHTML = moPinta(h);
-    }
-    if (tipo === 'calienta') {
-      const total = CA_CALIENTA.reduce((a, x) => a + x[0], 0); let r = s % total, j = 0;
-      while (r > CA_CALIENTA[j][0]) r -= CA_CALIENTA[j++][0];
-      const D = CA_CALIENTA[j][1](r), k = 1 - Math.exp(-dt / (r < 0.45 ? 110 : 28)), va = (a, b) => (Array.isArray(b) ? b.map((x, n) => va(a[n], x)) : typeof b === 'number' ? a + (b - a) * k : b);
-      postura = postura ? Object.fromEntries(Object.keys(D).map(n => [n, va(postura[n], D[n])])) : D;
-      const h = moHuesos({ ...postura, cad: [postura.x, 0], suelo: 394 });
-      q('.ca-yo').innerHTML = moPinta(h);
-      rastro.push([ahora, h]); while (rastro.length > 1 && ahora - rastro[0][0] > 150) rastro.shift();
-      el.querySelectorAll('.ca-eco').forEach((g, n) => { g.innerHTML = moPinta((n ? rastro.find(x => ahora - x[0] <= 80) : rastro[0])[1]); });
-    }
-    if (tipo === 'corre') {
-      const f = s / 0.66, k = huida == null ? 0 : Math.min(1, (ahora - huida) / 750), pinta = (g, d, x) => { const P = caZancada(f - d); P.cad[0] += x; g.innerHTML = moPinta(moHuesos(P)); };
-      q('.ca-huye').setAttribute('transform', `translate(${(8 + 6 * Math.sin(s * 1.7) + 700 * k * k).toFixed(1)} 0)`);
-      pinta(q('.ca-yo'), 0, 0);
-      el.querySelectorAll('.ca-eco').forEach((g, n) => { const a = 3 - n; pinta(g, a * 0.03, -a * (13 + 22 * k)); });
-      el.querySelectorAll('.ca-rayas rect').forEach((g, n) => { const v = +g.dataset.v; g.setAttribute('x', (420 - ((s * 460 * v + n * 137) % 640)).toFixed(1)); g.setAttribute('opacity', (0.8 * (1 - k)).toFixed(2)); });
-    }
-    if (tipo === 'monta') {   // coge un disco del suelo, lo sube y lo mete en la barra; con los cuatro puestos llega otra barra
-      const M = CA_DISCOS.length, T = 1.75, vuelta = M * T + 1.1, r = s % vuelta, i = Math.min(M, Math.floor(r / T)), f = i < M ? (r % T) / T : 0;
-      const cambio = i === M ? (r - i * T) / 1.1 : 1, dx = cambio < 0.5 ? 260 * suave(cambio * 2) : 260 * (1 - suave(cambio * 2 - 1)), puestos = cambio < 0.5 ? M : i % M;
-      const B = 186, X0 = 212, hueco = k => 356 - k * 27, [alto, color] = CA_DISCOS[i % M], y0 = 394 - alto / 2;
-      const baja = f < 0.2 ? suave(f / 0.2) : f < 0.46 ? 1 - suave((f - 0.24) / 0.22) : 0, mete = f < 0.42 ? 0 : f < 0.76 ? suave((f - 0.42) / 0.34) : 1 - suave((f - 0.78) / 0.22);
-      const lleva = f >= 0.2 && f < 0.77 && i < M, fin = hueco(i % M), px = lerp(X0, fin, mete), py = lerp(B, y0, f < 0.2 ? 1 : baja), m = [px - 4, lleva ? py : lerp(B + 8, y0, baja)];
-      const paso = Math.sin(mete * Math.PI * 2 * Math.max(1, Math.round((fin - X0) / 80))), pierna = g => { const a = 24 * g; return [a + 66 * baja, a - 14 * Math.abs(g) - 50 * baja]; };
-      const h = moHuesos({ an: 0, inc: 4 + 44 * baja, cad: [px - 86 + 2 * baja, 0], suelo: 394, pi: [pierna(-paso - 0.12 * (1 - Math.abs(paso))), pierna(paso + 0.12 * (1 - Math.abs(paso)))], manos: [m, m], codo: [-1, -1] });
-      q('.ca-pila').innerHTML = cambio < 0.5 ? '' : CA_DISCOS.slice(puestos + (f >= 0.2 && i < M ? 1 : 0)).map(([a, c], k) => caDisco(X0 + (k + (f >= 0.2 && i < M ? 1 - suave((f - 0.78) / 0.22) : 0)) * 27, 394 - a / 2, a, c)).join('');
-      q('.ca-rack').innerHTML = `<g transform="translate(${dx.toFixed(1)} 0)"><g class="ca-luz">${neon(`M420 392V${B + 12}`, 8, '#5b3a8c')}${neon(`M240 ${B}H520`, 9)}${neon(`M380 ${B - 9}V${B + 9}`, 9)}</g>${CA_DISCOS.slice(0, puestos + (f >= 0.77 && i < M ? 1 : 0)).map(([a, c], k) => caDisco(hueco(k), B, a, c)).join('')}</g>`;
-      q('.ca-yo').innerHTML = moPinta(h); q('.ca-lleva').innerHTML = lleva ? caDisco(px, py, alto, color) : ''; q('.ca-manos').innerHTML = moBrazo(h, 1);
-    }
-    if (tipo === 'levanta') {
-      let tiembla = 1, k = 0;
-      if (final == null) {   // del suelo a los hombros y, desde ahí, intentos que se quedan a medias
-        const a = Math.max(0, s - 1.75) % 2.3;
-        subida = s < 0.45 ? 0 : s < 1.75 ? suave((s - 0.45) / 1.3) : 1 + 0.26 * (a < 1.7 ? suave(a / 1.7) : 1 - suave((a - 1.7) / 0.6)); desde = subida;
-      } else {               // ¡por fin!
-        k = Math.min(1, (ahora - final) / 620); subida = lerp(desde, 2, 1 - Math.pow(1 - k, 3)); tiembla = 1 - k;
-      }
-      const u1 = Math.min(1, subida), u2 = Math.max(0, subida - 1), jit = Math.sin(ahora / 27) * (0.8 + 1.8 * u2) * tiembla, cx = 200 + jit * 0.6;
-      const agacha = subida < 1 ? 1 - suave(u1 * 1.15) : 0.26 * (1 - u2) * (final == null ? 1 : 1 - k), pi = [[-5 - 73 * agacha, -3 + 11 * agacha], [5 + 73 * agacha, 3 - 11 * agacha]];
-      const P = { cad: [cx, 0], suelo: 394, pi, torso: 1 - 0.3 * suave(agacha * 1.4 - 0.4) }, hombro = moHuesos(P).br[0][0][1];
-      const yb = (subida < 1 ? lerp(320, hombro - 12, suave(u1)) : lerp(hombro - 12, hombro - 101, u2)) + jit * 0.6, lado = lerp(1, -1, suave((subida - 0.45) / 0.4));   // al recibir la barra en los hombros, los codos pasan por debajo
-      const h = moHuesos({ ...P, manos: [[144 + jit, yb], [256 + jit, yb]], codo: [lado, -lado] });
-      const dobla = subida < 0.02 ? 0 : final != null && k >= 1 ? 10 * Math.cos((ahora - final - 620) / 55) * Math.exp(-(ahora - final - 620) / 240) + 4 : 10 + Math.sin(ahora / 60) * 2;
-      q('.ca-yo').innerHTML = moPinta(h); q('.ca-manos').innerHTML = [0, 1].map(i => moLinea(25, h.br[i].slice(1))).join('');
-      q('.ca-hierro').innerHTML = `<g class="ca-luz">${neon(`M${-4 + jit} ${(yb + dobla).toFixed(1)}Q${200 + jit} ${(yb - dobla).toFixed(1)} ${404 + jit} ${(yb + dobla).toFixed(1)}`, 9)}</g>`
-        + CA_DISCOS.slice(0, 3).map(([d, c], n) => { const y = yb + dobla * (0.35 + n * 0.25); return caDisco(76 - n * 27 + jit, y, d, c) + caDisco(324 + n * 27 + jit, y, d, c); }).join('');
-      // Sin cara: el esfuerzo se ve en el temblor, la barra que se dobla, las gotas y el neón que parpadea; al conseguirlo, estalla en rayos.
-      q('.ca-suelo').setAttribute('opacity', final == null ? (0.65 + 0.35 * Math.sin(ahora / 70) * (subida > 1 ? 1 : 0)).toFixed(2) : 1);
-      q('.ca-rayos').setAttribute('opacity', final == null ? 0 : suave((k - 0.7) / 0.3)); q('.ca-rayos').setAttribute('transform', `translate(0 ${(-14 * (final == null ? 0 : suave((ahora - final - 430) / 500))).toFixed(1)})`);
-      q('.ca-sudor').setAttribute('transform', `translate(${h.cab[0].toFixed(1)} ${h.cab[1].toFixed(1)})`);
-      q('.ca-sudor').style.opacity = final == null && subida > 0.3 ? '' : '0';
-    }
-    const pc = q('.ca-pct'); if (pc) pc.textContent = Math.round(p) + ' %';
-  };
-  let ultimoAnimo = 0;
+  let objetivo = 0, visto = 0, auto = true, acabando = false, vivo = true;
+  const aro = q('.ca-aro .on'), via = q('.ca-via i'), num100 = q('.ca-pct');
   const bucle = ahora => {
     if (!vivo) return;
-    if (auto && !acabando) objetivo = 92 * (1 - Math.exp(-(ahora - t0) / 4500));
+    if (auto && !acabando) objetivo = 92 * (1 - Math.exp(-Math.max(0, ahora - t0) / 4500));
     visto += (objetivo - visto) * (acabando ? 0.16 : 0.07);
     if (objetivo - visto < 0.3) visto = objetivo;
-    if (tipo === 'levanta' && !pct && final == null && ahora - ultimoAnimo > 1300) { ultimoAnimo = ahora; q('.ca-txt').textContent = CA_ANIMO[Math.floor(Math.random() * CA_ANIMO.length)]; }
-    dibuja(visto, ahora);
+    if (aro) aro.style.strokeDashoffset = 100 - visto;
+    if (via) via.style.width = visto + '%';
+    if (num100) num100.textContent = Math.round(visto) + ' %';
     requestAnimationFrame(bucle);
   };
   requestAnimationFrame(bucle);
@@ -2018,20 +1831,18 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancela
       if (ctl.signal.aborted) return;                          // ya la cerró el botón Cancelar
       q('.ca-cancelar')?.remove();
       if (!ok) { el.classList.add('error'); q('.ca-tit').innerHTML = letrasApex(rotulo || 'ERROR'); return quitar(1300); }
-      const minimo = 1400 - (performance.now() - t0);         // que se vea la animación aunque guardar sea instantáneo
+      const minimo = 900 - (performance.now() - t0);          // que se vea la carga aunque guardar sea instantáneo
       if (minimo > 0) await dormir(minimo);
       acabando = true; auto = false; objetivo = 100;
-      while (visto < 99.7 || comido < N) await dormir(40);
-      if (tipo === 'levanta') { final = performance.now(); q('.ca-txt').textContent = '¡Arriba!'; await dormir(900); }
-      if (tipo === 'corre') { huida = performance.now(); await dormir(760); }
+      for (let i = 0; visto < 99.7 && i < 50; i++) await dormir(40);
       el.classList.add('hecho');
-      q('.ca-tit').innerHTML = letrasApex((rotulo || (['corre', 'lupa', 'levanta'].includes(tipo) ? 'Listo' : 'Guardado')).toUpperCase()) + '<em class="ok">✓</em>';
-      return quitar(tipo === 'levanta' ? 900 : 550);
+      q('.ca-tit').innerHTML = letrasApex((rotulo || (titulo === 'Guardando' ? 'Guardado' : 'Listo')).toUpperCase()) + '<em class="ok">✓</em>';
+      return quitar(550);
     },
   };
 }
 function cargaAnalisis(titulo = 'Analizando', fases = ['Leyendo tu sesión…', 'Ritmo y parciales…', 'Frecuencia cardíaca y deriva…', 'Cadencia y carga en rodillas…', 'Revisando el plan…', 'Escribiendo el análisis…']) {
-  const ca = cargaApex('corre', titulo, { sub: fases[0], cancelar: true });
+  const ca = cargaApex('run', 'rueda', titulo, { sub: fases[0], cancelar: true });
   let i = 1; const tm = setInterval(() => ca.sub(fases[Math.min(i++, fases.length - 1)]), 1800);
   ca.senal.addEventListener('abort', () => clearInterval(tm));
   return { ...ca, fin: (ok, r) => { clearInterval(tm); return ca.fin(ok, r); } };
@@ -2039,7 +1850,7 @@ function cargaAnalisis(titulo = 'Analizando', fases = ['Leyendo tu sesión…', 
 async function sincronizarStrava() {
   if (syncEnCurso) return toast('Ya estoy sincronizando con Strava');
   syncEnCurso = true;
-  const ca = cargaApex(seccion === 'fuerza' ? 'monta' : 'calienta', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
+  const ca = cargaApex(seccion === 'fuerza' ? 'fz' : 'run', 'barra', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
   let pct = 0, techo = 8;               // lo que se ve y hasta dónde puede avanzar sin noticias nuevas
   const pinta = (txt, objetivo, nuevoTecho) => {
     if (objetivo != null) pct = Math.max(pct, objetivo);
@@ -2117,7 +1928,7 @@ async function sincronizarStrava() {
 async function simularSync(e) {
   if (syncEnCurso) return;
   syncEnCurso = true;
-  const ca = cargaApex('calienta', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
+  const ca = cargaApex('run', 'barra', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
   for (const [t, p] of [['Pidiendo la sincronización…', 6], ['En cola en GitHub…', 15], ['Preparando la conexión…', 34], ['Importando de Strava…', 61], ['Guardando tus actividades…', 82], ['Cargando tus datos…', 95]]) {
     ca.set(p, t); await conCancel(dormir(1300), ca.senal).catch(() => {});
     if (ca.senal.aborted) { syncEnCurso = false; return toast('Cancelado'); }
@@ -2209,7 +2020,7 @@ function pantallaClasificar(s, n) {
   // Guarda como fuerza u otro deporte y analiza si el día cuenta (si quedan más por clasificar, primero se preguntan).
   const guardarFz = async (rutina, sustituye, msg, aviso) => {
     ocupado();
-    const ca = cargaApex('monta', 'Guardando', { sub: rutina });
+    const ca = cargaApex('fz', 'barra', 'Guardando', { sub: rutina });
     let hecha = null;
     try {
       await cambiarFilaFz(s, { rutina, fuente: 'strava-ok', sustituye }, msg);
@@ -2236,7 +2047,7 @@ function pantallaClasificar(s, n) {
     const km = num($('#cl-km-v', v).value);
     if (!km) return toast('Indica los km');
     ocupado();
-    const ca = cargaApex('calienta', 'Guardando', { sub: tipoRun });
+    const ca = cargaApex('run', 'barra', 'Guardando', { sub: tipoRun });
     try { const t = await clasificarRunning(s, tipoRun, km); await ca.fin(true); toast(t); } catch (e) { ca.fin(false); toast(e.message); }
     cerrar();
   });
@@ -2327,7 +2138,7 @@ function formFuerza() {
     const { header } = csv('fuerza');
     const fila = { fecha: $('#z-f').value, rutina: limpio($('#z-rut').value), duracion_min: min, rpe: rpe || '', carga: rpe ? rpe * min : '', notas: limpio($('#z-notas').value), fuente: 'manual' };
     $('#z-save').disabled = true;
-    const ca = cargaApex('monta', 'Guardando', { sub: fila.rutina });
+    const ca = cargaApex('fz', 'barra', 'Guardando', { sub: fila.rutina });
     try { await appendLines('fuerza', [toLine(header, fila)], `fuerza ${fila.fecha} ${fila.rutina}`); await ca.fin(true); cerrarSheet(); analizarFuerza(csv('fuerza').rows.at(-1)); }
     catch (e) { ca.fin(false); toast(e.message); $('#z-save').disabled = false; }
   });
@@ -3077,7 +2888,7 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). Usa null si
     const km = num($('#cf-km').value) || num(e.distancia_km), min = num($('#cf-min').value) || num(e.duracion_min);
     if (!km || !min) return toast('Indica distancia y tiempo');
     b.disabled = true; b.textContent = 'Guardando…';
-    const cg = cargaApex('calienta', 'Guardando', { sub: 'Tu sesión de running' });
+    const cg = cargaApex('run', 'barra', 'Guardando', { sub: 'Tu sesión de running' });
     const seg = Math.round((min / km) * 60);
     const extras = [$('#cf-fcmax').value && `FC máx ${Math.round(num($('#cf-fcmax').value))}`, $('#cf-cad').value && `cadencia ${Math.round(num($('#cf-cad').value))}`,
       limpio($('#cf-sens').value), extraFoto].filter(Boolean);
@@ -3381,7 +3192,7 @@ function escalar(x, g) {
 async function guardarPlato() {
   const { fecha, hora } = ahora(), { header } = csv('comidas'), btn = $('#plato-save');
   btn.disabled = true; btn.textContent = 'Guardando…';
-  const ca = cargaApex('nutri', 'Guardando', { comida: comidaSel, sub: comidaSel ? `${comidaSel[0].toUpperCase()}${comidaSel.slice(1)} · ${plato.length} alimento${plato.length > 1 ? 's' : ''}` : '' });
+  const ca = cargaApex('nutri', 'rueda', 'Guardando', { sub: comidaSel ? `${comidaSel[0].toUpperCase()}${comidaSel.slice(1)} · ${plato.length} alimento${plato.length > 1 ? 's' : ''}` : '' });
   try {
     await appendLines('comidas', plato.map(x => toLine(header, { fecha, hora, comida: comidaSel, ...x, alimento: limpio(x.alimento) })),
       `${comidaSel} (${plato.length} alimentos)`);
@@ -3761,7 +3572,7 @@ async function analizarFoto(src) {
   $('#sheet-body').innerHTML = `<div class="scan"><img src="${foto.dataUrl}" alt=""><i class="scan-line"></i></div>
     ${foto.nota ? `<p class="center foto-nota">“${esc(foto.nota)}”</p>` : ''}
     <p class="muted center" id="an-estado">Detectando alimentos y raciones…</p>`;
-  const ca = cargaApex('lupa', 'Analizando', { foto: foto.dataUrl, cancelar: true, sub: 'Detectando alimentos y raciones…' });
+  const ca = cargaApex('nutri', 'linea', 'Analizando', { foto: foto.dataUrl, cancelar: true, sub: 'Detectando alimentos y raciones…' });
   try {
     const out = await preguntarGemini('', foto.dataUrl, (n, t) => {
       if (n > 1 && $('#an-estado')) $('#an-estado').textContent = `Tarda más de lo normal · probando también otro modelo (${n}/${t})…`;
@@ -3807,7 +3618,7 @@ function vistaTexto() {
   $('#t-go').addEventListener('click', async () => {
     const t = $('#t-desc').value.trim(); if (!t) return;
     $('#t-go').disabled = true; $('#t-go').textContent = 'Analizando…';
-    const ca = cargaApex('lupa', 'Analizando', { datos: t, cancelar: true, sub: 'Calculando raciones y calorías…' });
+    const ca = cargaApex('nutri', 'linea', 'Analizando', { datos: t, cancelar: true, sub: 'Calculando raciones y calorías…' });
     try { const out = await preguntarGemini(t, null, null, undefined, '', ca.senal); ca.escribir(); añadirResultado(out); await ca.fin(true); vistaInicio(); toast(`${out.items.length} alimentos añadidos`); }
     catch (e) { ca.fin(false); toast(e.message); $('#t-go').disabled = false; $('#t-go').textContent = 'Analizar'; }
   });
@@ -4034,7 +3845,7 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). recuperacio
     const { header, rows } = csv('entrenos');
     const strava = rows.find(r => r.fecha === f && r.fuente === 'strava' && (!km || Math.abs(num(r.distancia_km) - km) <= 0.15 * km));
     if (!strava && (!km || !min)) return toast('Indica distancia y tiempo');
-    const cg = cargaApex('calienta', 'Guardando', { sub: 'Tu sesión de running' });
+    const cg = cargaApex('run', 'barra', 'Guardando', { sub: 'Tu sesión de running' });
     try {
       if (strava) {
         const nuevo = { ...strava, tipo: $('#e-tipo').value, rpe: rpe || strava.rpe, notas: [strava.notas, notas].filter(Boolean).join('; ') };
