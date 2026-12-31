@@ -152,6 +152,7 @@ html, body { overflow-x: clip; }
 }
 .toast .li { width: 20px; height: 20px; }
 .toast.ok .li { color: var(--good); } .toast.err .li { color: var(--bad); } .toast.info .li { color: var(--acc); }
+.toast-btn { margin-left: 6px; padding: 6px 12px; border-radius: 99px; background: var(--acc); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; pointer-events: auto; }
 .toast.entra { animation: tIn .35s cubic-bezier(.2,.9,.3,1.2); }
 .toast.sale { opacity: 0; transform: translate(-50%, -12px); transition: opacity .25s, transform .25s; }
 @keyframes tIn { from { opacity: 0; transform: translate(-50%, -16px) scale(.96); } }

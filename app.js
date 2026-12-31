@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.40.0';
+const VERSION = '2.40.1';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -429,7 +429,7 @@ function renderNutri(hoy) {
     b.setAttribute('aria-expanded', abierta);
     if (abierta) escribirValoraciones(b.parentElement);
   }));
-  $$('[data-del]').forEach(b => b.addEventListener('click', () => borrarComida(decodeURIComponent(b.dataset.del))));
+  $$('[data-del]').forEach(b => b.addEventListener('click', () => { b.disabled = true; borrarComida(decodeURIComponent(b.dataset.del)).finally(() => (b.disabled = false)); }));
   pintarPendientes();
   escribirValoraciones();
   completarValoraciones(hoy);
@@ -3093,11 +3093,18 @@ function renderAjustes() {
 }
 
 // ---------- acciones ----------
+// Borra sin preguntar; el aviso deja deshacerlo unos segundos (vuelve a su misma línea).
 async function borrarComida(raw) {
-  if (!confirm('¿Borrar este alimento?')) return;
+  let pos = 0;
   try {
-    await modify('comidas', t => { const ls = t.split('\n'); const i = ls.indexOf(raw); if (i > 0) ls.splice(i, 1); return ls.join('\n'); }, 'borra alimento');
-    toast('Borrado'); render();
+    await modify('comidas', t => { const ls = t.split('\n'); const i = ls.indexOf(raw); if (i > 0) { pos = i; ls.splice(i, 1); } return ls.join('\n'); }, 'borra alimento');
+    render();
+    toast('Borrado', pos && { txt: 'Deshacer', fn: async () => {
+      try {
+        await modify('comidas', t => { const ls = t.replace(/\n+$/, '').split('\n'); ls.splice(Math.min(pos, ls.length), 0, raw); return ls.join('\n'); }, 'recupera alimento');
+        render(); toast('Alimento recuperado ✓');
+      } catch (e) { toast(e.message); }
+    } });
   } catch (e) { toast(e.message); }
 }
 
@@ -4220,15 +4227,16 @@ function irA(sec, dir) {
 }
 
 let toastT;
-function toast(msg) {
+function toast(msg, accion) {   // accion: { txt, fn } → botón dentro del aviso
   const t = $('#toast');
   const tipo = /✓|guardad|actualizad|conectado|borrado|cerrado/i.test(msg) ? 'ok'
     : /error|no válid|no encuentro|falló|límite|saturado|sin conexión|conflicto|indica|pon al menos/i.test(msg) ? 'err' : 'info';
   t.className = 'toast ' + tipo;
   if (tipo === 'ok') vibrar(18); else if (tipo === 'err') vibrar([12, 60, 12]);
   t.innerHTML = `${{ ok: ICO.ok, err: ICO.aviso, info: ICO.medio }[tipo]}<span>${esc(String(msg).replace(/\s*✓$/, ''))}</span>`;
+  if (accion) { const b = document.createElement('button'); b.className = 'toast-btn'; b.textContent = accion.txt; b.onclick = () => { b.disabled = true; accion.fn(); }; t.append(b); }
   t.hidden = false; t.classList.remove('sale'); void t.offsetWidth; t.classList.add('entra');
-  clearTimeout(toastT); toastT = setTimeout(() => { t.classList.add('sale'); setTimeout(() => (t.hidden = true), 250); }, 3600);
+  clearTimeout(toastT); toastT = setTimeout(() => { t.classList.add('sale'); setTimeout(() => (t.hidden = true), 250); }, accion ? 6000 : 3600);
 }
 const esqueleto = () => `<div class="sk sk-hero"></div><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card corta"></div>`;
 
