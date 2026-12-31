@@ -6,7 +6,7 @@ if (!Array.prototype.at) {
 // APEX — PWA. Lee y escribe los CSV del repo privado vía API de GitHub.
 // Fotos: Gemini (plan gratuito, clave del usuario). Códigos de barras: Open Food Facts.
 
-const VERSION = '2.36.0';
+const VERSION = '2.37.0';
 const TZ = 'Europe/Madrid';
 const FILES = {
   perfil: 'perfil.md', plan: 'running/plan.md',
@@ -824,7 +824,6 @@ function renderRun(hoy, dir) {
         <span class="grow"><b class="sec-txt">Próximas sesiones</b></span>
         <span class="bn-arrow">›</span></button>`
     : '<div class="empty card">Sin sesiones pendientes. Pide un plan nuevo al agente.</div>'}
-    ${rutaHTML()}
     <div class="card vol">
       <div class="vol-head"><span>Esta semana</span><span class="pill soft">ACWR ${r.acwr ?? '—'}${r.fiable ? '' : '*'}</span></div>
       <div class="vol-num"><b>${semAct.km}</b><span>/ ${semPlan || '—'} km</span></div>
@@ -834,7 +833,6 @@ function renderRun(hoy, dir) {
         <b>${s.km}</b><span>${s.now ? 'hoy' : new Date(s.lunes + 'T12:00:00Z').getUTCDate() + ' ' + MESES[new Date(s.lunes + 'T12:00:00Z').getUTCMonth()]}</span></div>`).join('')}</div>
     </div>`;
 
-  $('#btn-ruta')?.addEventListener('click', abrirRuta);
   $('#btn-prox')?.addEventListener('click', ev => abrirProximas(pend.map(tarjeta).join(''), pend.length, ev));
   bindAjuste(hoy);
   $('#chip-rev')?.addEventListener('click', ev => { const b = revisionPendiente(hoy); if (b) verRevision(ev, b); });
@@ -891,10 +889,10 @@ function sinEspolones(cs) {
   return out;
 }
 // El servidor público limita la frecuencia: peticiones en serie y, si responde 429, reintento con espera creciente.
-async function rutaOSRM(pts, intento = 0) {
+async function rutaOSRM(pts, senal, intento = 0) {
   const url = RUTA_SRV + pts.map(([la, ln]) => `${ln.toFixed(6)},${la.toFixed(6)}`).join(';') + '?overview=full&geometries=geojson&continue_straight=true&steps=true';
-  const r = await fetch(url).catch(() => { throw new Error('Sin conexión con el servidor de rutas'); });
-  if (r.status === 429 && intento < 4) { await dormir(1200 * (intento + 1)); return rutaOSRM(pts, intento + 1); }
+  const r = await fetch(url, { signal: senal }).catch(() => { throw senal?.aborted ? errCancelado() : new Error('Sin conexión con el servidor de rutas'); });
+  if (r.status === 429 && intento < 4) { await conCancel(dormir(1200 * (intento + 1)), senal); return rutaOSRM(pts, senal, intento + 1); }
   if (!r.ok) throw new Error(r.status === 429 ? 'El servidor de rutas está saturado: prueba en un minuto' : 'El servidor de rutas no responde');
   const j = await r.json();
   if (j.code !== 'Ok' || !j.routes?.length) throw new Error('No encuentro calles para correr por aquí');
@@ -906,13 +904,13 @@ async function rutaOSRM(pts, intento = 0) {
 }
 // Un lazo de «objetivo» km hacia «rumbo». La ruta que se enseña es la que pasa por los 8 puntos de paso que recibe Google Maps
 // (así el mapa y los km coinciden con lo que guiará Google); el radio se corrige hasta quedar a ±3 % y se queda la más cercana.
-async function lazo(origen, objetivo, rumbo, n) {
+async function lazo(origen, objetivo, rumbo, n, senal) {
   let radio = objetivo / (2 * Math.PI * 1.3), mejor = null, corto = null, largo = null;   // corto/largo: [radio, km] a cada lado
   for (let i = 0; i < 6; i++) {
     const centro = desplaza(origen, radio, rumbo);
     const pts = Array.from({ length: n }, (_, k) => desplaza(centro, radio, rumbo + 180 + ((k + 1) * 360) / (n + 1)));
-    const base = await rutaOSRM([origen, ...pts, origen]);
-    const wp = puntosDePaso(base.coords), r = await rutaOSRM([origen, ...wp, origen]);
+    const base = await rutaOSRM([origen, ...pts, origen], senal);
+    const wp = puntosDePaso(base.coords), r = await rutaOSRM([origen, ...wp, origen], senal);
     r.wp = wp;
     if (!mejor || Math.abs(r.km - objetivo) < Math.abs(mejor.km - objetivo)) mejor = r;
     if (Math.abs(r.km - objetivo) / objetivo < 0.03) break;
@@ -938,11 +936,7 @@ const enlaceMaps = (origen, ruta) => {
   const p = ([la, ln]) => `${la.toFixed(6)},${ln.toFixed(6)}`;
   return `https://www.google.com/maps/dir/?api=1&origin=${p(origen)}&destination=${p(origen)}&waypoints=${ruta.wp.map(p).join('%7C')}&travelmode=walking`;
 };
-// Km del día según el plan (misma estimación que el resto de la app); ritmo suave reciente para pasar minutos a km.
-function rutaDelDia() {
-  const { fecha } = ahora(), p = planRows().find(x => x.fecha === fecha && esSesion(x));
-  return p ? { km: kmPlan(p), sesion: p.sesion } : null;
-}
+// Ritmo suave reciente, para pasar minutos a km.
 function ritmoSuave() {
   const rs = csv('entrenos').rows.filter(e => /rodaje|tirada/.test(e.tipo) && num(e.distancia_km) && num(e.duracion_min)).slice(-6);
   const v = rs.map(e => num(e.duracion_min) / num(e.distancia_km)).sort((a, b) => a - b);
@@ -953,19 +947,15 @@ const posicion = () => new Promise((ok, ko) => {
   navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]),
     () => ko(new Error('Activa la ubicación para diseñar la ruta desde donde estás')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 });
-function rutaHTML() {
-  const d = rutaDelDia();
-  return `<button class="btn-negro" id="btn-ruta"><span class="bn-sym">${ICO.mapa}</span>
-    <span class="grow"><b>Crear ruta</b><small>${d ? `Hoy: ${kmTxt(d.km)} km · ${esc(d.sesion)}` : 'Recorrido circular desde donde estés'}</small></span><span class="bn-arrow">›</span></button>`;
-}
 let rutaSt = null;   // { origen, rutas, sel, mapa, capas, giro }
-function abrirRuta() {
+// Se abre desde el dorso de una sesión de running, con sus km (se pueden cambiar).
+function abrirRuta(p) {
   $('#sheet').hidden = false; navPush();
-  const d = rutaDelDia(), ult = num(localStorage.getItem('rutaKm')) || 6;
+  const d = p && { km: kmPlan(p), sesion: nombreSesion(p.sesion), dia: p.fecha === ahora().fecha ? 'Hoy' : `El ${DIAS_LARGOS[dow(p.fecha)]} ${diaMes(p.fecha)}` }, ult = num(localStorage.getItem('rutaKm')) || 6;
   rutaSt = { origen: null, rutas: [], sel: 0, mapa: null, capas: [], giro: Math.floor(Math.random() * 360), modo: 'km' };
   $('#sheet-title').textContent = 'Crear ruta';
   $('#sheet-body').innerHTML = `<div class="stack ruta">
-    ${d ? `<p class="muted">Hoy toca <b>${esc(d.sesion)}</b>: ${kmTxt(d.km)} km.</p>` : ''}
+    ${d ? `<p class="muted">${d.dia} toca <b>${esc(d.sesion)}</b>: ${kmTxt(d.km)} km. Puedes cambiar la distancia.</p>` : ''}
     <div class="ruta-ent"><div class="chips"><button class="chip on" data-rm="km">km</button><button class="chip" data-rm="min">min</button></div>
       <input id="ruta-v" type="number" inputmode="decimal" step="0.5" min="1" value="${d?.km || ult}"><button class="btn primary" id="ruta-go">Diseñar</button></div>
     <div id="ruta-mapa" class="ruta-mapa"></div>
@@ -989,16 +979,17 @@ async function disenarRutas() {
   const v = num($('#ruta-v').value), km = rutaSt.modo === 'min' ? v / ritmoSuave() : v;
   if (km < 1 || km > 45) return toast('Indica entre 1 y 45 km');
   localStorage.setItem('rutaKm', r1(km));
-  const ca = cargaApex('run', 'Diseñando', { sub: `Buscando rutas de ${kmTxt(r1(km))} km…` });
+  const ca = cargaApex('corre', 'Diseñando', { cancelar: true, sub: `Buscando rutas de ${kmTxt(r1(km))} km…` });
   try {
-    const [LF, origen] = await Promise.all([cargarLeaflet(), rutaSt.origen || posicion()]);
+    const [LF, origen] = await conCancel(Promise.all([cargarLeaflet(), rutaSt.origen || posicion()]), ca.senal);
     rutaSt.origen = origen;
     // Tres direcciones distintas (y lazos de 3 o 4 puntos) para que las alternativas no se parezcan.
     // Hasta 3 rutas a ±5 % de los km: se prueban direcciones alternas (0°, 120°, 240°, luego las intermedias) y se descartan las que se desvían.
     const rs = [], buenas = () => rs.filter(x => x.value && Math.abs(x.value.km - km) / km <= 0.05).length;
     for (const [i, a] of [0, 120, 240, 60, 180, 300].entries()) {
       if (buenas() >= 3) break;
-      rs.push(await lazo(origen, km, rutaSt.giro + a, i % 2 ? 4 : 3).then(value => ({ value }), reason => ({ reason })));
+      rs.push(await lazo(origen, km, rutaSt.giro + a, i % 2 ? 4 : 3, ca.senal).then(value => ({ value }), reason => ({ reason })));
+      if (ca.senal.aborted) throw errCancelado();
       ca.sub(`Ruta ${Math.min(3, buenas())} de 3 lista…`);
     }
     const ok = rs.filter(x => x.value && Math.abs(x.value.km - km) / km <= 0.05);
@@ -1006,9 +997,10 @@ async function disenarRutas() {
     if (!rutaSt.rutas.length) throw rs[0].reason;
     rutaSt.rutas = rutaSt.rutas.slice(0, 3);
     rutaSt.sel = 0; rutaSt.km = km;
+    ca.escribir();
     await ca.fin(true, 'Listo');
     pintarRutas(LF);
-  } catch (e) { ca.fin(false); toast(e.message); }
+  } catch (e) { ca.fin(false); $('#ruta-mapa')?.classList.add('quieto'); toast(e.message); }
 }
 function pintarRutas(LF) {
   const st = rutaSt, cont = $('#ruta-mapa');
@@ -1146,9 +1138,9 @@ function bindPropuesta(e, a, cerrar, rehacer) {
   $$('#im-pers-ops [data-pref]').forEach(btn => btn.addEventListener('click', async () => {
     if (!cfg.gemini) return toast('Añade la clave de Gemini en Ajustes');
     $$('#im-pers-ops [data-pref]').forEach(x => { x.disabled = true; });
-    const antes = btn.innerHTML; btn.innerHTML = '<i class="spinner"></i> Rehaciendo…';
-    try { await personalizarPropuesta(e, btn.dataset.pref); rehacer(); }
-    catch (err) { toast(err.message); btn.innerHTML = antes; $$('#im-pers-ops [data-pref]').forEach(x => { x.disabled = false; }); }
+    const ca = cargaAnalisis('Rehaciendo', ['Leyendo tus sensaciones…', 'Ajustando la carga…', 'Escribiendo la propuesta…']);
+    try { await personalizarPropuesta(e, btn.dataset.pref, ca); await ca.fin(true); rehacer(); }
+    catch (err) { ca.fin(false); toast(err.message); $$('#im-pers-ops [data-pref]').forEach(x => { x.disabled = false; }); }
   }));
 }
 const PREGUNTA_AJUSTE = '¿Te parece bien este ajuste o prefieres mantener el plan original / personalizar el plan?';
@@ -1172,7 +1164,7 @@ function propuestaHTML(prop, motivo, aplicado, mantenido) {
 const sesionesValidas = (out, desde, hasta) => (out.ajuste?.necesario && Array.isArray(out.ajuste.sesiones) ? out.ajuste.sesiones : [])
   .filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s.fecha) && s.fecha >= desde && s.fecha <= hasta && s.sesion).slice(0, 21);
 // Rehace la propuesta con tu preferencia y sustituye en analisis.md solo las líneas de la propuesta (el resto del análisis queda).
-async function personalizarPropuesta(e, pref) {
+async function personalizarPropuesta(e, pref, ca) {
   const { fecha: hoy } = ahora();
   const base = typeof e === 'string'
     ? promptSemana(RG.balanceSemana({ plan: planRows(), entrenos: csv('entrenos').rows, lunes: e.replace('semana-', '') }), hoy)
@@ -1183,7 +1175,8 @@ PERSONALIZACIÓN POR SENSACIONES: el atleta ha elegido «${PREFS[pref][1].toUppe
 - Aumentar: sube volumen o intensidad (máximo +10 % semanal sobre la última semana completa bien cumplida; sin subir el impacto articular: alarga Z2 o tirada, o bloques de umbral).
 - Mantener: la misma carga que el plan actual; solo reordena o ajusta ritmos si hace falta.
 - Reducir: baja un 20–30 % el volumen o quita intensidad.
-Si las notas muestran dolor o molestias y elige aumentar, NO aumentes: mantén la carga y explícalo en el motivo.`);
+Si las notas muestran dolor o molestias y elige aumentar, NO aumentes: mantén la carga y explícalo en el motivo.`, null, null, { senal: ca.senal });
+  ca.escribir();
   const ses = sesionesValidas(out, base.desde, base.hasta);
   if (!ses.length) throw new Error('No he podido rehacer la propuesta: prueba otra vez');
   const ref = refAn(e), lineas = [
@@ -1248,9 +1241,10 @@ function verRevision(ev, b) {
   bindPropuesta(ref, a, cerrar, () => verRevision(null, b));
   $('#rev-go')?.addEventListener('click', async () => {
     if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
-    const btn = $('#rev-go'); btn.disabled = true; btn.innerHTML = '<i class="spinner"></i> Revisando la semana…';
-    try { await revisarSemana(b, hoy); verRevision(null, b); }
-    catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Preparar propuesta'; }
+    const btn = $('#rev-go'); btn.disabled = true; btn.textContent = 'Revisando la semana…';
+    const ca = cargaAnalisis('Revisando', ['Kilómetros de la semana…', 'Leyendo tus notas…', 'Preparando la próxima…']);
+    try { await revisarSemana(b, hoy, ca); await ca.fin(true); verRevision(null, b); }
+    catch (err) { ca.fin(false); toast(err.message); btn.disabled = false; btn.textContent = 'Preparar propuesta'; }
   });
 }
 // Prompt de la revisión semanal y el rango de fechas que puede tocar (se reutiliza al personalizar).
@@ -1295,9 +1289,10 @@ Responde SOLO JSON:
 "ajuste":{"necesario":true,"motivo":"una frase","sesiones":[{"fecha":"AAAA-MM-DD","dia":"mar","sesion":"rodaje Z2","detalle":"..."}]}}`;
   return { prompt, desde, hasta };
 }
-async function revisarSemana(b, hoy) {
+async function revisarSemana(b, hoy, ca) {
   const { prompt, desde, hasta } = promptSemana(b, hoy);
-  const out = await geminiJSON(prompt);
+  const out = await geminiJSON(prompt, null, null, { senal: ca.senal });
+  ca.escribir();
   const ses = sesionesValidas(out, desde, hasta);
   const caso = ['A', 'B'].includes(out.diagnostico?.caso) ? out.diagnostico.caso : b.caso;
   const bloque = [
@@ -1360,9 +1355,10 @@ function verCierreMes(ev, m) {
     resp.donde = resp.molestia === 'no' ? '' : limpio($('#mes-donde').value);
     resp.extra = limpio($('#mes-extra').value);
     const bloquear = v => $$('#inmersion .im-content button, #inmersion .im-content input').forEach(x => { x.disabled = v; });
-    bloquear(true); go.innerHTML = '<i class="spinner"></i> Creando tu plan…';
-    try { verMesCreado(m, await crearPlanMes(m, resp)); }
-    catch (err) { toast(err.message); bloquear(false); go.textContent = `Crear el plan de ${nombreMes(m.sig)}`; }
+    bloquear(true); go.textContent = 'Creando tu plan…';
+    const ca = cargaAnalisis('Creando plan', ['Leyendo tu encuesta…', 'Repartiendo los kilómetros…', 'Eligiendo ritmos…', 'Comprobando la carga…', 'Puede tardar un minuto…']);
+    try { const r = await crearPlanMes(m, resp, ca); await ca.fin(true); verMesCreado(m, r); }
+    catch (err) { ca.fin(false); toast(err.message); bloquear(false); go.textContent = `Crear el plan de ${nombreMes(m.sig)}`; }
   });
 }
 function promptMes(m, resp, semanas, carreras) {
@@ -1398,7 +1394,7 @@ REGLAS:
 Responde SOLO JSON:
 {"resumen":"máx 2 frases: enfoque del mes y cómo responde a mi encuesta","fase":"máx 12 palabras","sesiones":[{"fecha":"AAAA-MM-DD","sesion":"rodaje Z2","detalle":"8.0 km totales · Z2 a 6:50–7:10/km · alerta FC 150 ppm"}]}`;
 }
-async function crearPlanMes(m, resp) {
+async function crearPlanMes(m, resp, ca) {
   const p = perfil(), { fecha: hoy } = ahora(), plan = planRows(), entrenos = csv('entrenos').rows;
   // Carreras del rango: las que ya están en el plan y las del perfil (si falta su fila, se añade).
   const enRango = f => f >= m.desde && f <= m.hasta, texto = s => limpio(s).replace(/\|/g, '/');
@@ -1411,12 +1407,13 @@ async function crearPlanMes(m, resp) {
   // El plan solo se escribe si cumple fechas, días y km máximos; si no, se pide una corrección (una vez).
   let out, filas, errores = [];
   for (let i = 0; i < 2; i++) {
-    out = await geminiJSON(i ? `${prompt}\n\nTu respuesta anterior NO valía. Corrige y devuelve el plan completo:\n- ${errores.join('\n- ')}\nRespuesta anterior: ${JSON.stringify(out.sesiones || [])}` : prompt, null, null, { largo: true });
+    out = await geminiJSON(i ? `${prompt}\n\nTu respuesta anterior NO valía. Corrige y devuelve el plan completo:\n- ${errores.join('\n- ')}\nRespuesta anterior: ${JSON.stringify(out.sesiones || [])}` : prompt, null, null, { largo: true, senal: ca.senal });
     filas = (Array.isArray(out.sesiones) ? out.sesiones : []).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s?.fecha) && s.sesion && !carreras.includes(s.fecha))
       .map(s => ({ fecha: s.fecha, dia: DIAS[dow(s.fecha)], sesion: texto(s.sesion), detalle: texto(detallePlan(s.detalle)) }));
     errores = RG.erroresMes(filas, { ...m, semanas, resp });
     if (!errores.length) break;
   }
+  ca.escribir();
   if (errores.length) throw new Error('El plan generado no cumplía los límites de carga: no he cambiado nada. Inténtalo de nuevo');
   const fuerza = RG.fuerzaMes({ plan, desde: m.desde, hasta: m.hasta, semanas, rutinas: D.rutinas?.text, resp, carreras });
   const resumen = texto(out.resumen), fase = `${nombreMes(m.sig)} ${m.sig.slice(0, 4)}: ${texto(out.fase)}`;
@@ -1562,9 +1559,12 @@ function arrancarRecuperacion() {
   tic(); recupTimer = setInterval(tic, 1000);
 }
 
+// «competicion» se guarda sin tilde en el plan; en pantalla, bien escrita.
+const nombreSesion = s => String(s).replace(/competicion/i, m => (m[0] === 'C' ? 'Competición' : 'competición'));
+const esCarrera = x => /^competic/.test(norm(x.sesion));
 // Tarjeta de sesión de la noria (cara: día + símbolo + nombre; dorso: detalle).
 function tarjetaHTML(x, i, hoy) {
-  const d = new Date(x.fecha + 'T12:00:00Z'), t = tipoSesion(`${x.sesion} ${x.detalle}`);
+  const d = new Date(x.fecha + 'T12:00:00Z'), t = tipoSesion(`${x.sesion} ${x.detalle}`), comp = esCarrera(x), km = t === 'fuerza' || comp ? 0 : kmPlan(x);
   const cuando = x.fecha === hoy ? 'Hoy' : x.fecha === addDays(hoy, 1) ? 'Mañana' : DIAS_LARGOS[d.getUTCDay()];
   const { bloques, notas } = RG.bloquesSesion(x);
   const porTiempo = /\d+\s*s\b|rondas/.test(norm(x.detalle)) && t === 'fuerza';
@@ -1572,12 +1572,13 @@ function tarjetaHTML(x, i, hoy) {
     <div class="face cara">
       <span class="next-when">${cuando} · ${d.getUTCDate()} ${MESES[d.getUTCMonth()]}</span>
       <span class="sym">${SIMBOLO[t]}</span>
-      <b class="next-what">${esc(x.sesion)}</b>
+      <b class="next-what">${esc(nombreSesion(x.sesion))}</b>
       <span class="tap-hint">Toca para ver la sesión</span>
     </div>
     <div class="face dorso">
-      <span class="dorso-tit">${SIMBOLO[t]}<b>${esc(x.sesion)}</b></span>
-      ${bloquesHTML(bloques, notas)}
+      <span class="dorso-tit">${SIMBOLO[t]}<b>${esc(nombreSesion(x.sesion))}</b></span>
+      ${bloquesHTML(bloques, comp ? [] : notas)}
+      ${km ? `<button class="ruta-go" data-ruta="${x.fecha}">${ICO.mapa} Crear ruta · ${kmTxt(km)} km</button>` : ''}
       ${porTiempo ? `<button class="tabata-go" data-tabata="${encodeURIComponent(x.sesion + '|' + x.detalle)}">⏱ Iniciar con temporizador</button>` : ''}
     </div>
   </div></div>`;
@@ -1770,32 +1771,72 @@ let abrirTrasCelebrar = null;   // ref de la carrera recién sincronizada: tras 
 const PASOS_SYNC = [[/checkout|set up|setup|node|token|recuperar/i, 'Preparando la conexión'], [/sincronizar/i, 'Importando de Strava'], [/guardar|commit|push|post/i, 'Guardando tus actividades']];
 // ---------- Pantallas de carga APEX (una animación por sección, con la tipografía del logo) ----------
 // El monigote blanco es siempre el protagonista, sobre caja negra y en el centro de la pantalla.
-// Nutrición: se come a bocados lo que toca según la comida (CA_COMIDAS) y, al analizar ('lupa'), recorre de espaldas la foto o el texto · Running: monigote con estela naranja que recorre el circuito del día ·
+// Nutrición: en primer plano y de frente se come lo que toca según la comida (CA_COMIDAS); al analizar ('lupa'), de espaldas y pegado a la lupa.
+// Running: calienta mientras guarda o sincroniza ('calienta') y corre con estela mientras analiza ('corre'); al terminar, sale de la pantalla.
 // Fuerza: levantador que se atasca con la barra mientras carga y, al terminar, por fin la sube.
-// cargaApex(tipo, titulo, { sub, pct, libre, comida, foto, datos }) → { set(pct, sub), sub(txt), fin(ok, final) → Promise }.
+// cargaApex(tipo, titulo, { sub, pct, libre, cancelar, comida, foto, datos }) → { set(pct, sub), sub(txt), fin(ok, final) → Promise, senal, escribir() }.
+// cancelar: muestra el botón y corta la tarea con «senal»; escribir() lo retira cuando ya se está guardando.
 // Sin set() avanza solo (curva asintótica hasta ~92 %); con set() muestra el progreso real (p. ej. el sync de GitHub).
-// Comidas en un cuadro de 100×100. come = lo que desaparece a bocados · resto = lo que queda (hueso, corazón, envoltorio) · ancho = hasta dónde se come · asa = por dónde se agarra.
+// Comidas vistas de frente en un cuadro de 100×100. come = lo que desaparece · resto = lo que queda (hueso, corazón, envoltorio) · manos = por dónde se agarra · boc = altura hasta la que llega cada bocado, de arriba abajo; el último se lo acaba.
 const CA_COMIDAS = {
-  tostada: { miga: '#f2c879', ancho: 1, asa: [80, 86], come: `<path fill="#b8692a" d="M13 38C5 20 26 11 50 11S95 20 87 38C85 44 83 46 83 52V82Q83 90 75 90H25Q17 90 17 82V52C17 46 15 44 13 38Z"/>
-    <path fill="#f4cd84" d="M21 37C15 24 32 19 50 19S85 24 79 37C77 43 75 46 75 52V77Q75 82 70 82H30Q25 82 25 77V52C25 46 23 43 21 37Z"/><rect x="38" y="40" width="24" height="20" rx="4" fill="#fff0b0" transform="rotate(-12 50 50)"/>` },
-  pollo: { miga: '#d98a45', ancho: 0.72, asa: [90, 78], resto: '<g stroke="#f7ecd9" fill="#f7ecd9"><path d="M34 46L88 74" stroke-width="9" stroke-linecap="round"/><circle cx="91" cy="71" r="6"/><circle cx="86" cy="80" r="6"/></g>',
-    come: '<path fill="#c26a2a" d="M5 46C4 22 28 10 50 21C64 28 70 44 77 60C70 72 52 84 34 80C15 76 6 64 5 46Z"/><path d="M17 42C20 30 30 25 41 28" fill="none" stroke="#f0b577" stroke-width="5" stroke-linecap="round"/><path d="M30 66C38 70 48 69 55 65" fill="none" stroke="#9c4f1b" stroke-width="3.5" stroke-linecap="round"/>' },
-  manzana: { miga: '#2f7bff', ancho: 1, bocados: [2, 14, 25, 34, 76], asa: [58, 94], resto: '<path fill="#e9f1ff" d="M42 31C46 48 46 74 41 95Q50 100 59 95C54 74 54 48 58 31Q50 36 42 31Z"/><circle cx="50" cy="60" r="2.6" fill="#1e3a8a"/><path d="M50 31C50 23 52 17 56 12" fill="none" stroke="#9cc3ff" stroke-width="3.5" stroke-linecap="round"/><path fill="#22b8ff" d="M55 21C59 11 71 9 75 13C71 21 61 23 55 21Z"/>',
-    come: '<path fill="#2f7bff" d="M50 30C38 22 18 24 14 44C10 64 22 92 36 98C42 101 46 98 50 97C54 98 58 101 64 98C78 92 90 64 86 44C82 24 62 22 50 30Z"/><path d="M26 46C27 38 32 33 38 32" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="4" stroke-linecap="round"/>' },
-  hamburguesa: { miga: '#e6a24e', ancho: 1, asa: [82, 86], come: `<rect x="11" y="71" width="78" height="17" rx="8" fill="#d98f3c"/><rect x="8" y="58" width="84" height="15" rx="7" fill="#6b3a1f"/>
-    <path fill="#ffc83d" d="M10 53H90L78 64L66 55H10Z"/><rect x="10" y="48" width="80" height="7" rx="3" fill="#e8483b"/><path fill="none" stroke="#5cc45a" stroke-width="6" stroke-linecap="round" d="M10 46q7 6 13 0t13 0 13 0 13 0 13 0 13 0"/>
-    <path fill="#e6a24e" d="M10 43C10 20 30 12 50 12S90 20 90 43Z"/><g fill="#fff3d6"><ellipse cx="34" cy="26" rx="3" ry="2"/><ellipse cx="50" cy="20" rx="3" ry="2"/><ellipse cx="66" cy="27" rx="3" ry="2"/><ellipse cx="47" cy="33" rx="3" ry="2"/></g>` },
-  barrita: { miga: '#c98b52', ancho: 0.6, encima: true, asa: [82, 60], come: '<rect x="3" y="33" width="80" height="32" rx="6" fill="#8a5530"/><g fill="#e8c48a"><circle cx="14" cy="42" r="3"/><circle cx="25" cy="54" r="3.4"/><circle cx="36" cy="41" r="3"/><circle cx="46" cy="55" r="3"/><circle cx="55" cy="43" r="3.2"/><circle cx="15" cy="58" r="2.4"/></g>',
-    resto: '<path fill="#2f7bff" d="M60 30L64 36L60 42L64 49L60 56L64 62L60 68H98L95 62L98 56L95 49L98 42L95 36L98 30Z"/><path fill="#fff" d="M82 36L72 51H79L76 62L87 47H80Z"/>' },
+  tostada: { manos: [[7, 76], [93, 76]], boc: [29, 47, 66], come: `<path fill="#a85e24" d="M11 38C3 18 25 7 50 7S97 18 89 38C87 45 85 47 85 54V86Q85 95 76 95H24Q15 95 15 86V54C15 47 13 45 11 38Z"/>
+    <path fill="#f6d08a" d="M20 37C13 22 31 15 50 15S87 22 80 37C78 44 77 47 77 54V81Q77 87 71 87H29Q23 87 23 81V54C23 47 22 44 20 37Z"/><g fill="#e3ab5c"><circle cx="34" cy="34" r="2"/><circle cx="66" cy="30" r="2"/><circle cx="37" cy="70" r="2"/><circle cx="65" cy="74" r="2"/></g><rect x="37" y="42" width="27" height="23" rx="5" fill="#fff3b8" transform="rotate(-10 50 53)"/><path d="M42 48L56 45" stroke="#fff" stroke-width="3" stroke-linecap="round"/>` },
+  pollo: { manos: [[37, 101], [64, 97]], boc: [10, 26, 43], resto: '<g stroke="#fbf1df" fill="#fbf1df"><path d="M50 24V114" stroke-width="13" stroke-linecap="round"/><circle cx="41" cy="121" r="10"/><circle cx="59" cy="121" r="10"/></g>',
+    come: '<path fill="#b85f22" d="M46 -10C18 -10 4 12 12 33C18 48 36 52 41 68Q50 74 59 68C64 54 84 48 89 29C95 6 74 -10 46 -10Z"/><path fill="#d8843c" d="M46 -4C26 -3 14 12 20 30C24 41 38 46 44 58C36 38 32 14 46 -4Z"/><path d="M27 16C29 9 33 5 39 3" fill="none" stroke="#ffd9a3" stroke-width="5" stroke-linecap="round"/>' },
+  manzana: { manos: [[9, 66], [91, 66]], boc: [47, 62, 78], resto: '<path fill="#d3e3ff" stroke="#6f9ff0" stroke-width="2" d="M40 30C45 48 45 76 39 95Q50 101 61 95C55 76 55 48 60 30Q50 37 40 30Z"/><ellipse cx="47" cy="62" rx="2.4" ry="4" fill="#1e3a8a"/><ellipse cx="54" cy="66" rx="2.4" ry="4" fill="#1e3a8a"/><path d="M50 31C50 21 52 14 57 8" fill="none" stroke="#9cc3ff" stroke-width="4.5" stroke-linecap="round"/><path fill="#22b8ff" d="M56 18C61 6 74 4 79 8C74 18 63 20 56 18Z"/>',
+    come: '<path fill="#2f7bff" d="M50 30C37 21 13 23 9 46C5 69 19 95 35 101C42 103 46 100 50 99C54 100 58 103 65 101C81 95 95 69 91 46C87 23 63 21 50 30Z"/><path fill="#1f5fd8" d="M91 46C95 69 81 95 65 101C58 103 54 100 50 99C74 94 84 68 80 32C86 35 90 40 91 46Z"/><path d="M20 50C20 41 25 35 32 34" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="5" stroke-linecap="round"/>' },
+  hamburguesa: { manos: [[3, 62], [97, 62]], boc: [27, 45, 64], come: `<path d="M8 80H92V84Q92 96 78 96H22Q8 96 8 84Z" fill="#d28a38"/><rect x="5" y="66" width="90" height="17" rx="8" fill="#5f3219"/>
+    <path fill="#ffc83d" d="M7 60H93L80 73L67 62H7Z"/><rect x="8" y="54" width="84" height="8" rx="4" fill="#e5483b"/><path fill="none" stroke="#57c255" stroke-width="7" stroke-linecap="round" d="M8 52q7 7 14 0t14 0 14 0 14 0 14 0 14 0"/>
+    <path fill="#e39c45" d="M7 48C7 18 28 5 50 5S93 18 93 48Z"/><path d="M19 34C22 23 30 17 39 14" fill="none" stroke="#ffd596" stroke-width="5" stroke-linecap="round"/><g fill="#fff3d6"><ellipse cx="47" cy="16" rx="3.4" ry="2.2"/><ellipse cx="64" cy="20" rx="3.4" ry="2.2"/><ellipse cx="55" cy="30" rx="3.4" ry="2.2"/><ellipse cx="75" cy="34" rx="3.4" ry="2.2"/><ellipse cx="37" cy="33" rx="3.4" ry="2.2"/></g>` },
+  barrita: { manos: [[35, 82], [66, 86]], boc: [11, 27, 43], encima: true, come: '<rect x="30" y="-4" width="40" height="80" rx="8" fill="#7d4a27"/><path d="M36 2V60" stroke="#a56a3c" stroke-width="4" stroke-linecap="round"/><g fill="#edcb92"><circle cx="45" cy="8" r="3.6"/><circle cx="60" cy="17" r="4"/><circle cx="46" cy="28" r="3.8"/><circle cx="61" cy="38" r="3.6"/><circle cx="47" cy="46" r="3.6"/><circle cx="62" cy="3" r="2.8"/></g>',
+    resto: '<path fill="#2f7bff" d="M27 54L32 48L38 54L44 48L50 54L56 48L62 54L68 48L73 54V104L68 98L62 104L56 98L50 104L44 98L38 104L32 98L27 104Z"/><path fill="#5b98ff" d="M31 56H37V96H31Z"/><path fill="#fff" d="M54 58L42 78H50L46 93L60 73H52Z"/>' },
 };
 const CA_PLATO = { desayuno: 'tostada', almuerzo: 'pollo', comida: 'pollo', merienda: 'manzana', cena: 'hamburguesa', snack: 'barrita' };
-const CA_BOCADOS = [2, 18, 34, 50, 88];   // x de cada bocado (se escala con «ancho»)
 // Brazo o pierna de dos tramos: punto del codo entre a y b (l = largo de cada tramo, s = lado hacia el que dobla).
 const caCodo = ([ax, ay], [bx, by], l, s = 1) => {
   const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, h = Math.sqrt(Math.max(0, l * l - d * d / 4));
   return [(ax + bx) / 2 - dy / d * h * s, (ay + by) / 2 + dx / d * h * s];
 };
-const caTrazo = (...p) => `<path d="M${p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}"/>`;
+// Extremidad del monigote en primer plano: trazo grueso blanco con borde oscuro, para que se distinga sobre el cuerpo.
+const caMiembro = (g, ...p) => { const d = 'M' + p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L'); return `<path class="ca-bo" stroke-width="${g + 6}" d="${d}"/><path class="ca-bl" stroke-width="${g}" d="${d}"/>`; };
+// --- Monigote de cuerpo entero (running) ---
+// Postura: an = medio ancho de hombros · inc = inclinación del tronco · br/pi = [izq, der] con ángulos [tramo 1, tramo 2] en grados
+// (0 = hacia abajo, + = hacia la derecha de la pantalla) · y = altura extra (saltos).
+const caPunto = ([x, y], g, l) => [x + Math.sin(g * Math.PI / 180) * l, y + Math.cos(g * Math.PI / 180) * l];
+function caHuesos(P, cx, suelo) {
+  const lado = s => [cx + s * P.an * 0.5, 0], pi = P.pi.map(([a, b], i) => { const c = lado(i ? 1 : -1), r = caPunto(c, a, 46); return [c, r, caPunto(r, b, 44)]; });
+  const base = suelo != null ? suelo - (P.fijo ?? Math.max(pi[0][2][1], pi[1][2][1])) - P.y : 0;
+  pi.forEach(l => l.forEach(p => { p[1] += base; }));
+  const cad = [cx, base], pecho = caPunto(cad, 180 - P.inc, 62), cuello = caPunto(cad, 180 - P.inc, 72), cab = caPunto(cad, 180 - P.inc * 0.8, 96);
+  const br = P.br.map(([a, b], i) => { const h = [pecho[0] + (i ? 1 : -1) * P.an, pecho[1]], c = caPunto(h, a, 36); return [h, c, caPunto(c, b, 34)]; });
+  if (P.agarra) br[0] = [br[0][0], caCodo(br[0][0], pi[0][2], 37, -1), pi[0][2]];      // la mano sujeta el pie (cuádriceps)
+  return { pi, br, cad, pecho, cuello, cab };
+}
+function caCuerpo(P, cx, suelo, sombra) {
+  const h = caHuesos(P, cx, suelo), d = pts => 'M' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+  if (sombra) return `<path d="${d(h.pi[0])}${d(h.pi[1])}${d(h.br[0])}${d(h.br[1])}"/><path stroke-width="24" d="${d([h.pecho, h.cad])}"/><circle cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="18"/>`;
+  const zap = ([, r, p]) => { const v = P.an > 12 ? [Math.sign(p[0] - cx) * 7, 1] : caPunto([0, 0], Math.atan2(p[0] - r[0], p[1] - r[1]) * 180 / Math.PI + 90, 11); return `<path class="ca-bo" stroke-width="17" d="${d([p, [p[0] + v[0], p[1] + v[1]]])}"/><path class="ca-zap" stroke-width="11" d="${d([p, [p[0] + v[0], p[1] + v[1]]])}"/>`; };
+  const pierna = i => caMiembro(15, ...h.pi[i]) + zap(h.pi[i]), brazo = i => caMiembro(13, ...h.br[i]);
+  const hom = [[h.pecho[0] - P.an * 0.72, h.pecho[1] + 3], [h.pecho[0] + P.an * 0.72, h.pecho[1] + 3]], cd = [[h.cad[0] + P.an * 0.45, h.cad[1] - 3], [h.cad[0] - P.an * 0.45, h.cad[1] - 3]];
+  const tronco = `<path class="ca-bo" stroke-width="26" d="${d([...hom, ...cd])}Z"/><path class="ca-bl" stroke-width="20" style="fill:#fff" d="${d([...hom, ...cd])}Z"/>`;
+  const cabeza = caMiembro(11, h.pecho, h.cuello) + `<circle class="ca-bola" cx="${h.cab[0].toFixed(1)}" cy="${h.cab[1].toFixed(1)}" r="19"/>`;
+  // De perfil, el lado izquierdo queda detrás (más apagado) salvo cuando agarra el pie.
+  return P.an > 12 ? pierna(0) + pierna(1) + cabeza + tronco + brazo(0) + brazo(1)
+    : `<g class="ca-lejos">${brazo(P.agarra ? 1 : 0)}${pierna(P.agarra ? 1 : 0)}</g>${cabeza}${tronco}${pierna(P.agarra ? 0 : 1)}${brazo(P.agarra ? 0 : 1)}`;
+}
+// Calentamiento: [segundos, postura según el tiempo]. Las posturas se enlazan suavizando cada ángulo.
+const CA_CALIENTA = [
+  [3.2, s => { const k = (1 - Math.cos(s * 6.6)) / 2, l = (a, b) => a + (b - a) * k; return { an: 21, inc: 0, y: 13 * Math.sin(Math.PI * k), br: [[l(-14, -148), l(-6, -168)], [l(14, 148), l(6, 168)]], pi: [[l(-3, -25), l(-1, -22)], [l(3, 25), l(1, 22)]] }; }],                 // saltos de tijera
+  [3, s => { const a = Math.sin(s * 5.6), u = Math.max(0, a), v = Math.max(0, -a); return { an: 7, inc: 3, y: 0, br: [[-30 + 75 * u, 60 + 60 * u], [-30 + 75 * v, 60 + 60 * v]], pi: [[88 * v, -4 * v], [88 * u, -4 * u]] }; }],          // rodillas arriba
+  [2.8, s => ({ an: 7, inc: 4, y: 0, agarra: true, br: [[-30, -40], [78 + 4 * Math.sin(s * 3), 88 + 6 * Math.sin(s * 3)]], pi: [[-10, -158 + 4 * Math.sin(s * 3)], [2, 0]] })],                                                               // estira cuádriceps
+  [2.8, s => { const b = 3 * Math.sin(s * 4); return { an: 7, inc: 58 + b, y: 0, br: [[34, 30], [40 + b, 36 + b]], pi: [[16, -22], [38, 38]] }; }],                                                                                             // estira isquios
+];
+// Zancada de perfil hacia la derecha en la fase f.
+const caZancada = f => {
+  const pierna = g => { const m = 12 + 40 * Math.sin(g); return [m, m - 14 - 88 * Math.max(0, Math.cos(g + 0.35)) ** 1.4]; };
+  const brazo = g => { const a = -6 - 44 * Math.sin(g); return [a, a + 84]; };
+  return { an: 6, inc: 13, y: 7 * Math.abs(Math.cos(f)), fijo: 84, pi: [pierna(f + Math.PI), pierna(f)], br: [brazo(f + Math.PI), brazo(f)] };
+};
 // Texto escrito a mano → renglones para la animación de análisis.
 const caRenglones = t => {
   const out = [];
@@ -1806,7 +1847,6 @@ const caRenglones = t => {
   }
   return out.slice(0, 7);
 };
-const CA_RUTA = 'M34 92 C12 92 10 62 30 54 C50 46 58 20 88 22 C118 24 118 50 140 46 C166 41 192 52 184 80 C177 104 140 100 110 96 C80 92 62 92 34 92 Z';
 const CA_FZ = [   // poses del levantador (vista de frente, x = 60 ± semiancho): abajo atascado · de pie · barra arriba
   { cab: 54, hom: [9, 62], codo: [13, 78], mano: [15, 93], cad: [6, 80], rod: [15, 92], pie: [12, 107] },
   { cab: 34, hom: [9, 42], codo: [13, 57], mano: [14, 70], cad: [6, 68], rod: [8, 88], pie: [11, 107] },
@@ -1814,43 +1854,48 @@ const CA_FZ = [   // poses del levantador (vista de frente, x = 60 ± semiancho)
 ];
 const CA_ANIMO = ['Vamos…', '¡Aguanta!', 'Un poco más…', '¡Empuja!', 'Casi…'];
 const letrasApex = t => [...t].map((c, i) => `<i style="animation-delay:${(i * 0.05).toFixed(2)}s">${c === ' ' ? '&nbsp;' : esc(c)}</i>`).join('');
-function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, comida = '', foto = '', datos = '' } = {}) {
-  const plt = CA_COMIDAS[CA_PLATO[comida] || 'manzana'], bocX = plt.bocados || CA_BOCADOS.map(x => x * plt.ancho);
+// Luces del monigote: cabeza redondeada y cuerpo con un poco de volumen.
+const CA_LUZ = '<radialGradient id="ca-luz" cx=".38" cy=".3" r=".8"><stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="#c3cbdb"/></radialGradient><linearGradient id="ca-luz2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#aeb7ca"/></linearGradient>';
+function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, cancelar = false, comida = '', foto = '', datos = '' } = {}) {
+  const plt = CA_COMIDAS[CA_PLATO[comida] || 'manzana'], boc = [...plt.boc, 145];
   $('#carga-apex')?.remove();
   const el = document.createElement('div');
   el.id = 'carga-apex'; el.className = `carga-apex ca-${tipo}${libre ? ' libre' : ''}`;
   const escena = {
-    nutri: `<defs><mask id="ca-mask" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/>
-        ${bocX.map((x, i) => `<g data-b="${i}">${[12, 37, 62, 88].map((y, k) => `<circle cx="${(x - (k % 2 ? 3 : 0)).toFixed(1)}" cy="${y}" r="0" fill="#000"/>`).join('')}</g>`).join('')}</mask></defs>
-      <ellipse class="ca-sombra" cx="52" cy="124" rx="26" ry="3"/><g class="ca-mono ca-detras"></g>
-      <g class="ca-plato">${plt.resto && !plt.encima ? plt.resto : ''}<g mask="url(#ca-mask)">${plt.come}</g>${plt.encima ? plt.resto : ''}</g>
-      <g class="ca-migas" fill="${plt.miga}"></g><g class="ca-mono ca-delante"></g>`,
-    lupa: `<defs><clipPath id="ca-marco"><rect width="300" height="225" rx="18"/></clipPath><clipPath id="ca-lente"><circle r="34"/></clipPath>
+    nutri: `<defs><mask id="ca-mask" maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140"><rect x="-20" y="-20" width="140" height="140" fill="#fff"/>
+        ${boc.map((y, i) => `<g data-b="${i}" fill="#000" visibility="hidden"><circle cx="50" cy="${y - 66}" r="60"/>${i === boc.length - 1 ? '<rect x="-20" y="-20" width="140" height="140"/>' : [-56, -34, -12, 12, 34, 56].map(g => `<circle cx="${(50 + 59 * Math.sin(g * Math.PI / 180)).toFixed(1)}" cy="${(y - 66 + 59 * Math.cos(g * Math.PI / 180)).toFixed(1)}" r="12"/>`).join('')}</g>`).join('')}</mask>${CA_LUZ}</defs>
+      <path class="ca-tronco" d="M34 250C36 200 72 178 122 170V150H178V170C228 178 264 200 266 250Z"/>
+      <g class="ca-cab"><circle class="ca-bola" cx="150" cy="86" r="54"/><g class="ca-ojos"><ellipse cx="130" cy="78" rx="5.5" ry="8"/><ellipse cx="170" cy="78" rx="5.5" ry="8"/></g><g class="ca-boca"></g></g>
+      <g class="ca-plato">${plt.resto && !plt.encima ? plt.resto : ''}<g mask="url(#ca-mask)">${plt.come}</g>${plt.encima ? plt.resto : ''}</g><g class="ca-brazos"></g>`,
+    lupa: `<defs><clipPath id="ca-marco"><rect width="300" height="225" rx="18"/></clipPath><clipPath id="ca-lente"><circle r="68"/></clipPath>${CA_LUZ}
+        <linearGradient id="ca-brillo"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
         <g id="ca-lienzo"><rect width="300" height="225" fill="#1b1e26"/>${foto ? `<image href="${esc(foto)}" width="300" height="225" preserveAspectRatio="xMidYMid slice"/>`
           : caRenglones(datos).map(([l, nueva], i) => `${nueva ? `<circle cx="24" cy="${31 + i * 27}" r="3.5" fill="#2f7bff"/>` : ''}<text x="38" y="${37 + i * 27}" fill="#eef2fb" font-size="17" font-weight="600">${esc(l)}</text>`).join('')}</g></defs>
-      <g clip-path="url(#ca-marco)"><use href="#ca-lienzo"/><rect width="300" height="225" fill="#000" opacity="${foto ? 0.28 : 0}"/>
-        <g class="ca-lupa"><g clip-path="url(#ca-lente)"><g class="ca-aumento"><use href="#ca-lienzo"/></g></g><circle class="ca-aro" r="34"/><path class="ca-reflejo" d="M-22 -9A24 24 0 0 1 -7 -23"/><path class="ca-mango" d="M-23 27L-40 47"/></g>
-        <g class="ca-mono ca-espalda"></g></g>`,
-    run: `<defs><filter id="ca-blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2"/></filter></defs>
-      <path class="ca-pista" d="${CA_RUTA}"/><path class="ca-hecho" d="${CA_RUTA}" pathLength="100"/>
-      <path class="ca-cometa" d="${CA_RUTA}" pathLength="100" filter="url(#ca-blur)"/><path class="ca-estela" d="${CA_RUTA}" pathLength="100"/>
-      <g class="ca-meta" transform="translate(34 92)"><path d="M0 0V-14"/><rect x="0" y="-14" width="9" height="6"/></g><g class="ca-corredor"></g>`,
+      <g clip-path="url(#ca-marco)"><use href="#ca-lienzo"/><rect width="300" height="225" fill="#000" opacity="${foto ? 0.3 : 0}"/>
+        <g class="ca-todo"><g class="ca-lupa"><g clip-path="url(#ca-lente)"><g class="ca-aumento"><use href="#ca-lienzo"/></g><rect class="ca-destello" x="-22" y="-90" width="44" height="180" fill="url(#ca-brillo)"/></g>
+            <path class="ca-mango" d="M50 54L78 85"/><circle class="ca-aro" r="68"/><path class="ca-reflejo" d="M-50 -18A53 53 0 0 1 -18 -50"/></g>
+          <g class="ca-cuerpo"><path class="ca-tronco" d="M28 262C30 206 70 184 120 176V150H180V176C230 184 270 206 272 262Z"/></g><g class="ca-brazos"></g><g class="ca-cab"><circle class="ca-bola" cx="150" cy="122" r="50"/></g></g></g>`,
+    calienta: `<defs>${CA_LUZ}</defs><ellipse class="ca-sombra" cx="150" cy="229" rx="62" ry="7"/><g class="ca-figura"></g>`,
+    corre: `<defs>${CA_LUZ}<clipPath id="ca-caja"><rect x="-14" y="0" width="328" height="240"/></clipPath><linearGradient id="ca-vel"><stop offset="0" stop-color="#fc4c02" stop-opacity="0"/><stop offset="1" stop-color="#ff7a2e"/></linearGradient></defs>
+      <g class="ca-piso"><path d="M-10 231H310"/></g><g class="ca-rayas" clip-path="url(#ca-caja)">${[[52, 7, 0.9], [84, 12, 1.25], [118, 6, 1.05], [146, 10, 1.4], [178, 6, 0.95], [205, 8, 1.2]].map(([y, h, v]) => `<rect data-v="${v}" y="${y}" width="120" height="${h}" rx="${h / 2}" fill="url(#ca-vel)"/>`).join('')}</g>
+      <g class="ca-huye"><g class="ca-eco" opacity=".16"></g><g class="ca-eco" opacity=".3"></g><g class="ca-eco" opacity=".5"></g><g class="ca-figura"></g></g>`,
     fuerza: `<line class="ca-suelo" x1="8" y1="108" x2="112" y2="108"/><g class="ca-atleta"></g>
       <g class="ca-sudor"><ellipse cx="49" cy="0" rx="1.4" ry="2.2"/><ellipse cx="72" cy="0" rx="1.4" ry="2.2"/></g>`,
   }[tipo];
-  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${{ run: '0 0 200 120', nutri: '0 0 150 130', lupa: '0 0 300 225' }[tipo] || '0 0 120 120'}">${escena}</svg>
+  el.innerHTML = `<div class="ca-caja"><svg class="ca-svg" viewBox="${{ nutri: '0 0 300 232', lupa: '0 0 300 225', calienta: '0 0 300 240', corre: '0 0 300 240' }[tipo] || '0 0 120 120'}">${escena}</svg>
     <b class="ca-tit">${letrasApex(titulo.toUpperCase())}<em>…</em></b>
-    <span class="ca-sub"><span class="ca-txt">${esc(sub)}</span>${pct ? '<b class="ca-pct">0 %</b>' : ''}</span></div>`;
+    <span class="ca-sub"><span class="ca-txt">${esc(sub)}</span>${pct ? '<b class="ca-pct">0 %</b>' : ''}</span>${cancelar ? '<button class="ca-cancelar">Cancelar</button>' : ''}</div>`;
   document.body.appendChild(el);
   // El análisis puede tardar: tocar fuera aparta la animación y sigue por detrás.
   if (tipo === 'lupa') el.addEventListener('click', e => { if (e.target === el) el.classList.add('aparte'); });
   requestAnimationFrame(() => el.classList.add('on'));
-  const q = s => el.querySelector(s), t0 = performance.now();
+  const q = s => el.querySelector(s), t0 = performance.now(), ctl = new AbortController();
+  q('.ca-cancelar')?.addEventListener('click', () => { vibrar(); ctl.abort(); quitar(0); });
   let objetivo = 0, visto = 0, auto = true, acabando = false, final = null, vivo = true;   // final = instante del remate (fuerza)
   // --- dibujo por sección ---
-  const bocados = [...el.querySelectorAll('#ca-mask [data-b]')], N = tipo === 'nutri' ? bocados.length : 0;
+  const bocados = [...el.querySelectorAll('#ca-mask [data-b]')], N = bocados.length;
   let comido = 0, antes = t0;   // bocados dados: van a su ritmo y el último se guarda para el final
-  const ruta = q('.ca-pista'), largo = ruta?.getTotalLength();
+  let postura = null, huida = null;   // calienta: postura suavizada · corre: instante en que sale de la pantalla
   const lerp = (a, b, k) => a + (b - a) * k;
   const pose = t => {   // t 0→0,5: de abajo a de pie · 0,5→1: de pie a barra arriba
     const [A, B] = t <= 0.5 ? [CA_FZ[0], CA_FZ[1]] : [CA_FZ[1], CA_FZ[2]], k = t <= 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
@@ -1859,53 +1904,49 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, comida 
     return o;
   };
   const dibuja = (p, ahora) => {
-    if (tipo === 'nutri') {
-      comido = Math.min(acabando ? N : N - 1, comido + Math.min(80, ahora - antes) / (acabando ? 330 : 520)); antes = ahora;
-      const i = Math.min(N - 1, Math.floor(comido)), f = comido >= N ? 1 : comido - i;         // f: 0 acerca · 0,5 muerde · 1 aleja
-      const espera = comido === N - 1 && !acabando, cerca = espera || comido >= N ? 0 : Math.sin(Math.PI * f) ** 2;
-      bocados.forEach((g, k) => { const r = k < i || comido >= N || (k === i && f >= 0.5) ? 21 : 0; if (g.r !== r) { g.r = r; [...g.children].forEach(c => c.setAttribute('r', r)); } });
-      const masca = Math.abs(Math.sin(ahora / 95)), boca = f < 0.5 && cerca > 0.02 ? 0.12 + 0.62 * cerca : 0.04 + 0.2 * masca;
-      const cab = [50 + 3 * cerca, 33 + (cerca > 0.5 ? 0 : masca * 0.9)], K = 0.56, R = 14, dir = 0.18;
-      const labio = [cab[0] + R * 0.8, cab[1] + 3], b = [bocX[i], 50];
-      const P = [lerp(98, labio[0] + (50 - b[0]) * K, cerca), lerp(58, labio[1] + (50 - b[1]) * K, cerca)];   // centro de la comida
+    const s = (ahora - t0) / 1000, dt = Math.min(80, ahora - antes); antes = ahora;
+    const suave = k => { const x = Math.max(0, Math.min(1, k)); return x * x * (3 - 2 * x); };
+    if (tipo === 'nutri') {   // de frente: solo sube la comida a la boca y mastica
+      comido = Math.min(acabando ? N : N - 1, comido + dt / (acabando ? 480 : 1000));
+      const i = Math.min(N - 1, Math.floor(comido)), f = comido >= N ? 1 : comido - i, espera = comido >= N - 1 && !acabando;   // f: sube · 0,42 muerde · baja y mastica
+      const cerca = espera || comido >= N ? 0 : f < 0.42 ? suave(f / 0.42) : 1 - suave((f - 0.42) / 0.4), fuera = comido >= N;
+      bocados.forEach((g, k) => g.setAttribute('visibility', k < i || fuera || (k === i && f >= 0.42) ? 'visible' : 'hidden'));
+      const K = 0.92, by = i < N - 1 ? boc[i] - 14 : 62, P = [150, lerp(180, 112 - (by - 50) * K, cerca)];
       q('.ca-plato').setAttribute('transform', `translate(${(P[0] - 50 * K).toFixed(1)} ${(P[1] - 50 * K).toFixed(1)}) scale(${K})`);
-      const mano = [P[0] + (plt.asa[0] - 50) * K, P[1] + (plt.asa[1] - 50) * K], hom = [49, 55], cad = [46, 86];
-      const brazo = (h, m) => caTrazo(h, caCodo(h, m, 34, 1), m);
-      q('.ca-detras').innerHTML = `<g opacity=".55">${brazo([hom[0] + 2, hom[1]], [mano[0] - 7, mano[1] + 1])}</g>`;
-      const pt = a => `${(cab[0] + R * Math.cos(a)).toFixed(1)} ${(cab[1] + R * Math.sin(a)).toFixed(1)}`;
-      q('.ca-delante').innerHTML = `${caTrazo([49, 46], hom, cad)}${caTrazo(cad, [54, 104], [50, 123], [56, 123])}${caTrazo(cad, [42, 104], [36, 123], [42, 123])}${brazo(hom, mano)}
-        <path class="ca-cara" d="M${cab[0].toFixed(1)} ${cab[1].toFixed(1)}L${pt(dir + boca)}A${R} ${R} 0 1 1 ${pt(dir - boca)}Z"/>`;
-      const g = f >= 0.5 && f < 1 && !espera ? (f - 0.5) * 2 : 0;
-      q('.ca-migas').innerHTML = g ? [[-3, 9], [4, 14], [9, 8], [1, 19]].map(([vx, vy]) => `<circle cx="${(labio[0] + 3 + vx * g * 1.6).toFixed(1)}" cy="${(labio[1] + 4 + vy * g + 14 * g * g).toFixed(1)}" r="1.7" opacity="${(1 - g).toFixed(2)}"/>`).join('') : '';
+      const mastica = !cerca || f > 0.42 ? Math.sin(ahora / 85) : 0, abre = f < 0.42 && !espera && !fuera ? suave((cerca - 0.25) / 0.6) : 0;
+      q('.ca-cab').setAttribute('transform', `translate(0 ${(3 * cerca + mastica * 0.6).toFixed(1)})`);
+      q('.ca-ojos').setAttribute('transform', `translate(0 ${(78 + 3 * (1 - cerca)).toFixed(1)}) scale(1 ${s % 2.7 < 0.13 ? 0.12 : 1}) translate(0 -78)`);
+      q('.ca-boca').innerHTML = abre > 0.03 ? `<ellipse class="ca-hueco" cx="150" cy="110" rx="${(9 + 7 * abre).toFixed(1)}" ry="${(2 + 12 * abre).toFixed(1)}"/>`
+        : fuera && mastica > -2 && el.classList.contains('hecho') ? '<path class="ca-labio" d="M133 105Q150 122 167 105"/>' : `<path class="ca-labio" d="M140 110Q150 ${(112 + 4 * mastica).toFixed(1)} 160 110"/>`;
+      q('.ca-brazos').innerHTML = plt.manos.map(([mx, my], j) => { const m = [P[0] + (mx - 50) * K, P[1] + (my - 50) * K], h = [j ? 246 : 54, 216], c = [j ? Math.max(m[0] + 40, 226 + 8 * cerca) : Math.min(m[0] - 40, 74 - 8 * cerca), 238 - 14 * cerca]; return caMiembro(25, h, c, m) + `<circle class="ca-bola" cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="15"/>`; }).join('');
     }
-    if (tipo === 'lupa') {
-      const s = (ahora - t0) / 1000, L = [168 + 82 * Math.sin(s * 1.05 - 1.2), 76 + 34 * Math.sin(s * 2.1)], Z = 1.7;
+    if (tipo === 'lupa') {   // de espaldas, pegado a la lupa: se acerca y mira despacio a los lados
+      const paso = [0, 1, 1, -1, -1, 0], u = Math.max(0, s - 1) / 1.15, n = Math.floor(u) % (paso.length - 1), mira = lerp(paso[n], paso[n + 1], suave((u % 1) * 1.25)), e = lerp(0.74, 1.04, suave(s / 1.3));
+      const L = [174 + 34 * mira, 84 + 3 * Math.sin(s * 1.3)], Z = 1.55;
+      q('.ca-todo').setAttribute('transform', `translate(150 232) scale(${e.toFixed(3)}) translate(-150 -232)`);
       q('.ca-lupa').setAttribute('transform', `translate(${L[0].toFixed(1)} ${L[1].toFixed(1)})`);
       q('.ca-aumento').setAttribute('transform', `scale(${Z}) translate(${(-L[0]).toFixed(1)} ${(-L[1]).toFixed(1)})`);
-      // De espaldas (sin cara), camina por encima de la comida con la lupa por delante.
-      const x = L[0] - 72, y = L[1] + 68, paso = Math.sin(s * 9), bal = paso * 1.6, mano = [L[0] - 38, L[1] + 45], hd = [x + 13 + bal, y - 36], hi = [x - 13 + bal, y - 36];
-      const pie = k => { const a = Math.max(0, k * paso) * 9; return caTrazo([x, y - 4], [x + k * 9, y + 15 - a * 0.6], [x + k * 9, y + 36 - a]); };
-      const izq = [x - 19 + bal, y - 6 + paso * 3];
-      const m = pie(1) + pie(-1) + caTrazo([x + bal, y - 40], [x, y - 4]) + caTrazo(hi, hd) + caTrazo(hi, caCodo(hi, izq, 17, 1), izq) + caTrazo(hd, caCodo(hd, mano, 19, 1), mano)
-        + `<circle class="ca-cara" cx="${(x + bal + 2).toFixed(1)}" cy="${(y - 53).toFixed(1)}" r="12"/>`;
-      q('.ca-espalda').innerHTML = `<g class="ca-borde">${m}</g>${m}`;
+      q('.ca-destello').setAttribute('transform', `rotate(24) translate(${(-130 + ((s * 0.42) % 1) * 260).toFixed(1)} 0)`);
+      q('.ca-cuerpo').setAttribute('transform', `translate(${(8 * mira).toFixed(1)} 0)`);
+      q('.ca-cab').setAttribute('transform', `translate(${(20 * mira).toFixed(1)} ${(1.5 * Math.sin(s * 1.3)).toFixed(1)})`);
+      const m = [L[0] + 74, L[1] + 81], h = [240 + 8 * mira, 218];
+      q('.ca-brazos').innerHTML = caMiembro(27, h, caCodo(h, m, 42, -1), m) + `<circle class="ca-bola" cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="16"/>`;
     }
-    if (tipo === 'run') {
-      const v = Math.min(100, p);
-      q('.ca-estela').style.strokeDasharray = `${v} 100`;
-      q('.ca-hecho').style.strokeDasharray = `${v} 100`;
-      const a = Math.max(0, v - 12);
-      q('.ca-cometa').style.strokeDasharray = `0 ${a} ${v - a} 100`;
-      const pt = ruta.getPointAtLength((largo * v) / 100), pt2 = ruta.getPointAtLength(Math.min(largo, (largo * v) / 100 + 2));
-      const izq = pt2.x < pt.x - 0.05, fase = ahora / 85, pi = Math.sin(fase) * 0.7, br = Math.sin(fase) * 0.8;
-      const L = (x1, y1, x2, y2) => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`;
-      const seg = (x, y, ang, l) => [x + Math.sin(ang) * l, y + Math.cos(ang) * l];
-      const cad = [1.5, -9], hom = [3.2, -16.5];
-      const pierna = s => { const r = seg(cad[0], cad[1], s * pi, 5); const f = seg(r[0], r[1], s * pi - 0.6 - 0.4 * Math.max(0, -s * Math.sin(fase)), 5); return L(...cad, ...r) + L(...r, ...f); };
-      const brazo = s => { const c = seg(hom[0], hom[1], -s * br, 4); const m = seg(c[0], c[1], -s * br + 1.9, 3.6); return L(...hom, ...c) + L(...c, ...m); };
-      const bote = Math.abs(Math.cos(fase)) * 1.2;
-      q('.ca-corredor').setAttribute('transform', `translate(${pt.x.toFixed(1)} ${(pt.y - bote).toFixed(1)}) scale(${izq ? -1.15 : 1.15} 1.15)`);
-      q('.ca-corredor').innerHTML = `<g class="ca-lejos">${pierna(-1)}${brazo(-1)}</g>${L(...cad, ...hom)}<circle cx="4.4" cy="-20.3" r="2.9"/>${pierna(1)}${brazo(1)}`;
+    if (tipo === 'calienta') {
+      const total = CA_CALIENTA.reduce((a, x) => a + x[0], 0); let r = s % total, j = 0;
+      while (r > CA_CALIENTA[j][0]) r -= CA_CALIENTA[j++][0];
+      const D = CA_CALIENTA[j][1](r), k = 1 - Math.exp(-dt / (r < 0.45 ? 110 : 28)), va = (a, b) => (Array.isArray(b) ? b.map((x, n) => va(a[n], x)) : typeof b === 'number' ? a + (b - a) * k : b);
+      postura = postura ? { an: va(postura.an, D.an), inc: va(postura.inc, D.inc), y: va(postura.y, D.y), br: va(postura.br, D.br), pi: va(postura.pi, D.pi), agarra: D.agarra && r > 0.4 } : D;
+      q('.ca-figura').innerHTML = caCuerpo(postura, 150 - postura.inc * 0.55, 222);
+      q('.ca-sombra').setAttribute('rx', (62 - postura.y * 1.5).toFixed(1));
+    }
+    if (tipo === 'corre') {
+      const f = ahora / 105, k = huida == null ? 0 : Math.min(1, (ahora - huida) / 750);
+      q('.ca-huye').setAttribute('transform', `translate(${(8 + 5 * Math.sin(s * 1.7) + 560 * k * k).toFixed(1)} 0)`);
+      q('.ca-figura').innerHTML = caCuerpo(caZancada(f), 160, 222);
+      el.querySelectorAll('.ca-eco').forEach((g, n) => { const a = 3 - n; g.innerHTML = caCuerpo(caZancada(f - a * 0.24), 160 - a * (15 + 14 * k), 222, true); });
+      el.querySelectorAll('.ca-rayas rect').forEach((g, n) => { const v = +g.dataset.v; g.setAttribute('x', (300 - ((s * 330 * v + n * 97) % 460)).toFixed(1)); g.setAttribute('opacity', (0.75 * (1 - k)).toFixed(2)); });
+      q('.ca-piso path').style.strokeDashoffset = (s * 330).toFixed(0);
     }
     if (tipo === 'fuerza') {
       let t, b, jit;
@@ -1952,29 +1993,34 @@ function cargaApex(tipo, titulo, { sub = '', pct = false, libre = false, comida 
   return {
     set(p, txt) { auto = false; objetivo = Math.max(objetivo, Math.min(100, p)); if (txt != null) q('.ca-txt').textContent = txt; },
     sub(txt) { q('.ca-txt').textContent = txt; },
+    senal: ctl.signal,
+    escribir() { if (ctl.signal.aborted) throw errCancelado(); q('.ca-cancelar')?.remove(); },   // a partir de aquí se guarda: ya no se puede cancelar
     async fin(ok = true, rotulo) {
+      if (ctl.signal.aborted) return;                          // ya la cerró el botón Cancelar
+      q('.ca-cancelar')?.remove();
       if (!ok) { el.classList.add('error'); q('.ca-tit').innerHTML = letrasApex(rotulo || 'ERROR'); return quitar(1300); }
       const minimo = 1400 - (performance.now() - t0);         // que se vea la animación aunque guardar sea instantáneo
       if (minimo > 0) await dormir(minimo);
       acabando = true; auto = false; objetivo = 100;
       while (visto < 99.7 || comido < N) await dormir(40);
       if (tipo === 'fuerza') { final = performance.now(); q('.ca-txt').textContent = '¡Arriba!'; await dormir(750); }
+      if (tipo === 'corre') { huida = performance.now(); await dormir(760); }
       el.classList.add('hecho');
-      q('.ca-tit').innerHTML = letrasApex((rotulo || (tipo === 'run' || tipo === 'lupa' ? 'Listo' : 'Guardado')).toUpperCase()) + '<em class="ok">✓</em>';
+      q('.ca-tit').innerHTML = letrasApex((rotulo || (tipo === 'corre' || tipo === 'lupa' ? 'Listo' : 'Guardado')).toUpperCase()) + '<em class="ok">✓</em>';
       return quitar(tipo === 'fuerza' ? 700 : 550);
     },
   };
 }
-function cargaAnalisis() {
-  const ca = cargaApex('run', 'Analizando', { sub: 'Leyendo tu sesión…' });
-  const fases = ['Ritmo y parciales…', 'Frecuencia cardíaca y deriva…', 'Cadencia y carga en rodillas…', 'Revisando el plan…', 'Escribiendo el análisis…'];
-  let i = 0; const tm = setInterval(() => ca.sub(fases[Math.min(i++, fases.length - 1)]), 1800);
-  return { sub: ca.sub, fin: (ok, r) => { clearInterval(tm); return ca.fin(ok, r); } };
+function cargaAnalisis(titulo = 'Analizando', fases = ['Leyendo tu sesión…', 'Ritmo y parciales…', 'Frecuencia cardíaca y deriva…', 'Cadencia y carga en rodillas…', 'Revisando el plan…', 'Escribiendo el análisis…']) {
+  const ca = cargaApex('corre', titulo, { sub: fases[0], cancelar: true });
+  let i = 1; const tm = setInterval(() => ca.sub(fases[Math.min(i++, fases.length - 1)]), 1800);
+  ca.senal.addEventListener('abort', () => clearInterval(tm));
+  return { ...ca, fin: (ok, r) => { clearInterval(tm); return ca.fin(ok, r); } };
 }
 async function sincronizarStrava() {
   if (syncEnCurso) return toast('Ya estoy sincronizando con Strava');
   syncEnCurso = true;
-  const ca = cargaApex('run', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true });
+  const ca = cargaApex('calienta', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
   let pct = 0, techo = 8;               // lo que se ve y hasta dónde puede avanzar sin noticias nuevas
   const pinta = (txt, objetivo, nuevoTecho) => {
     if (objetivo != null) pct = Math.max(pct, objetivo);
@@ -1990,12 +2036,15 @@ async function sincronizarStrava() {
   };
   pinta('Pidiendo la sincronización…', 2, 8);
   const t0 = Date.now() - 15000;
-  const res = await repoApi('actions/workflows/strava-sync.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }).catch(() => null);
+  // Cancelar deja de esperar; lo que GitHub ya haya empezado termina solo (pararlo a medias podría perder el permiso de Strava).
+  const cancelada = () => fin(false, 'Sincronización cancelada: si había algo nuevo, lo verás al recargar');
+  const res = await conCancel(repoApi('actions/workflows/strava-sync.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) }), ca.senal).catch(() => null);
+  if (ca.senal.aborted) return cancelada();
   if (res?.status !== 204) return fin(false, 'Para sincronizar desde aquí, añade a tu clave de GitHub el permiso "Actions: Read and write"');
   pinta('En cola en GitHub…', 8, 18);
   // Antes de cargar: qué carreras había, para saber cuál es la nueva.
   const antes = new Set(csv('entrenos').rows.map(refDe)), antesFz = new Set(csv('fuerza').rows.map(r => r.strava_id));
-  const espera = ms => new Promise(r => setTimeout(r, ms));
+  const espera = ms => conCancel(dormir(ms), ca.senal);
   let run = null;
   try {
     for (let i = 0; i < 100; i++) {        // máx. ≈5 min
@@ -2020,9 +2069,11 @@ async function sincronizarStrava() {
     }
     if (run?.status !== 'completed') return fin(false, 'La sincronización está tardando demasiado: lo verás en la próxima carga');
     if (run.conclusion !== 'success') return fin(false, 'La sincronización con Strava ha fallado: inténtalo en un rato');
+    if (ca.senal.aborted) throw errCancelado();
+    ca.escribir();
     pinta('Cargando tus datos…', 88, 97);
     await cargar(true);
-  } catch (e) { return fin(false, esErrorRed(e) ? 'Sin conexión: no he podido sincronizar' : e.message); }
+  } catch (e) { return e.cancelado ? cancelada() : fin(false, esErrorRed(e) ? 'Sin conexión: no he podido sincronizar' : e.message); }
   const nuevas = csv('entrenos').rows.filter(e => !antes.has(refDe(e)));
   ca.sub('Datos al día');
   await fin(true);
@@ -2047,9 +2098,10 @@ async function sincronizarStrava() {
 async function simularSync(e) {
   if (syncEnCurso) return;
   syncEnCurso = true;
-  const ca = cargaApex('run', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true });
+  const ca = cargaApex('calienta', 'Sincronizando', { sub: 'Pidiendo la sincronización…', pct: true, libre: true, cancelar: true });
   for (const [t, p] of [['Pidiendo la sincronización…', 6], ['En cola en GitHub…', 15], ['Preparando la conexión…', 34], ['Importando de Strava…', 61], ['Guardando tus actividades…', 82], ['Cargando tus datos…', 95]]) {
-    ca.set(p, t); await dormir(1300);
+    ca.set(p, t); await conCancel(dormir(1300), ca.senal).catch(() => {});
+    if (ca.senal.aborted) { syncEnCurso = false; return toast('Cancelado'); }
   }
   ca.sub('Datos al día'); await ca.fin(true, 'Listo'); syncEnCurso = false;
   cerrarSheet();
@@ -2060,8 +2112,12 @@ async function simularSync(e) {
 // La actividad analizada en el centro: espera a que termine el análisis automático (máx. ≈1 min) y abre la inmersión.
 async function mostrarAnalizada(e) {
   if (cfg.gemini && !analisisDe(e)) {
-    if (!enCurso.has(refDe(e))) analizarAuto(e);
-    for (let i = 0; i < 40 && !analisisDe(e) && !fallidos.has(refDe(e)); i++) await new Promise(r => setTimeout(r, 1500));
+    // Si ya se estaba analizando en segundo plano, «Cancelar» solo deja de esperar.
+    const ca = cargaAnalisis();
+    if (!enCurso.has(refDe(e))) analizarAuto(e, ca);
+    for (let i = 0; i < 120 && !analisisDe(e) && !fallidos.has(refDe(e)) && !ca.senal.aborted; i++) await dormir(500);
+    if (ca.senal.aborted) return toast('Cancelado');
+    await ca.fin(!!analisisDe(e), analisisDe(e) ? 'Analizado' : undefined);
   }
   if (!celebrando && $('#inmersion').hidden) inmersion(e);
 }
@@ -2461,6 +2517,14 @@ document.addEventListener('visibilitychange', async () => {
   if (!document.hidden && TB.timer && !TB.lock) { try { TB.lock = await navigator.wakeLock?.request('screen'); } catch { /* */ } }
 });
 // Botón "Iniciar con temporizador" dentro de una tarjeta: no debe girar la tarjeta.
+// «Crear ruta» en el dorso de una sesión: cierra las tarjetas y abre el mapa con los km de esa sesión.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-ruta]'); if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const p = planRows().find(x => x.fecha === b.dataset.ruta && esSesion(x)); if (!p) return;
+  if (!$('#inmersion').hidden) $('#im-close')?.click();
+  abrirRuta(p);
+}, true);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-tabata]'); if (!b) return;
   e.stopPropagation(); e.preventDefault();
@@ -2471,6 +2535,7 @@ document.addEventListener('click', e => {
 // Tipo de sesión → símbolo propio.
 function tipoSesion(txt) {
   const s = norm(txt);
+  if (/^competic/.test(s)) return 'carrera';
   if (/fuerza|core|full body|superior/.test(s)) return 'fuerza';   // antes que "series" (2×10 no son series de running)
   if (/series|interval|\d+\s*[x×]\s*\d+/.test(s)) return 'series';
   if (/tempo|umbral|progresiv/.test(s)) return 'tempo';
@@ -2688,13 +2753,13 @@ async function reanalizarSeries(e) {
   await borrarAnalisis(e).catch(() => {});
   analizarAuto(e);
 }
-async function analizarAuto(e) {
+async function analizarAuto(e, ca) {
   const ref = refDe(e);
   if (enCurso.has(ref)) return;
   // Si ese día hay varias actividades, se espera a resolver repetidas / unificarlas (no se analizan los trozos).
   if (csv('entrenos').rows.filter(r => r.fecha === e.fecha).length > 1) return;
   enCurso.add(ref);
-  try { await analizarSesion(e); }
+  try { await analizarSesion(e, ca); }
   catch (err) { fallidos.set(ref, err.message); }
   finally { enCurso.delete(ref); if (seccion === 'run' && runTab === 'resumen') renderRun(ahora().fecha); }
 }
@@ -2808,14 +2873,16 @@ Responde SOLO JSON:
 "diagnostico":{"caso":"A|B|normal","texto":"máx 2 frases: qué ves en los últimos 7 días y por qué descargas, mantienes o reactivas"},
 "ajuste":{"necesario":false,"motivo":"una frase","sesiones":[{"fecha":"AAAA-MM-DD","dia":"mar","sesion":"rodaje Z2","detalle":"..."}]}}`;
 }
-async function analizarSesion(e) {
+async function analizarSesion(e, ca) {
   // Otro dispositivo (móvil/iPad) puede haberla analizado ya: se comprueba antes de gastar una llamada a Gemini.
   try {
     const fresco = await getFile(FILES.analisis);
     D.analisis = fresco;
     if (fresco.text.includes(`<!-- ref:${refDe(e)} -->`)) return analisisDe(e);
   } catch { /* si falla la comprobación, se analiza igualmente */ }
-  const out = await geminiJSON(promptCoach(e));
+  // Si lo cancelas, queda pendiente («toca para reintentar») y no se relanza solo.
+  const out = await geminiJSON(promptCoach(e), null, null, { senal: ca?.senal }).catch(err => { if (err.cancelado) fallidos.set(refDe(e), err.message); throw err; });
+  ca?.escribir();
   const v = ['bien', 'regular', 'mejorable'].includes(out.valoracion) ? out.valoracion : 'regular';
   const { fecha } = ahora();
   const ses = (out.ajuste?.necesario && Array.isArray(out.ajuste.sesiones) ? out.ajuste.sesiones : [])
@@ -2969,25 +3036,28 @@ function bindFaltan(e) {
   $$('[data-rpe]', box).forEach(b => b.addEventListener('click', () => { rpe = +b.dataset.rpe; $$('[data-rpe]', box).forEach(x => x.classList.toggle('on', x === b)); }));
   const leer = async file => {
     abrir();
-    $('#cf-estado').innerHTML = '<i class="spinner"></i> Leyendo la captura…';
+    $('#cf-estado').textContent = 'Leyendo la captura…';
+    const ca = cargaAnalisis('Leyendo', ['Buscando distancia y tiempo…', 'Buscando pulsaciones…', 'Últimos datos…']);
     try {
       const x = await geminiJSON(`Extrae los datos de esta captura de una app o reloj de running (Mi Fitness, Strava, Xiaomi…).
 Responde SOLO JSON: {"distancia_km":null,"duracion_min":null,"fc_media":null,"fc_max":null,"cadencia":null,"desnivel_m":null,"extra":"parciales u otros datos útiles, breve"}
-duracion_min en minutos decimales (tiempo en movimiento si aparece). Usa null si un dato no aparece.`, await fotoBase64(file));
+duracion_min en minutos decimales (tiempo en movimiento si aparece). Usa null si un dato no aparece.`, await fotoBase64(file), null, { senal: ca.senal });
+      await ca.fin(true);
       const poner = (id, v, dec) => { if (v != null && num(v)) $(id).value = dec ? r1(num(v)) : Math.round(num(v)); };
       poner('#cf-fc', x.fc_media); poner('#cf-fcmax', x.fc_max); poner('#cf-cad', x.cadencia); poner('#cf-des', x.desnivel_m);
       if (num(x.distancia_km)) $('#cf-km').value = Math.round(num(x.distancia_km) * 100) / 100;
       poner('#cf-min', x.duracion_min, true);
       extraFoto = limpio(x.extra || '');
       $('#cf-estado').textContent = '✓ Datos leídos. Revísalos, marca tu esfuerzo y guarda.';
-    } catch (err) { $('#cf-estado').textContent = err.message; }
+    } catch (err) { ca.fin(false); $('#cf-estado').textContent = err.message; }
   };
   ['#cf-cam', '#cf-gal'].forEach(s => $(s).addEventListener('change', ev => ev.target.files[0] && leer(ev.target.files[0])));
   $('#cf-ok').addEventListener('click', async () => {
     const b = $('#cf-ok');
     const km = num($('#cf-km').value) || num(e.distancia_km), min = num($('#cf-min').value) || num(e.duracion_min);
     if (!km || !min) return toast('Indica distancia y tiempo');
-    b.disabled = true; b.innerHTML = '<i class="spinner"></i> Guardando…';
+    b.disabled = true; b.textContent = 'Guardando…';
+    const cg = cargaApex('calienta', 'Guardando', { sub: 'Tu sesión de running' });
     const seg = Math.round((min / km) * 60);
     const extras = [$('#cf-fcmax').value && `FC máx ${Math.round(num($('#cf-fcmax').value))}`, $('#cf-cad').value && `cadencia ${Math.round(num($('#cf-cad').value))}`,
       limpio($('#cf-sens').value), extraFoto].filter(Boolean);
@@ -3002,16 +3072,17 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). Usa null si
     try {
       await modify('entrenos', t => t.split('\n').map(l => (l === e._raw ? linea : l)).join('\n'), `completa datos ${e.fecha} ${nuevo.distancia_km} km`);
       await borrarAnalisis(e);
+      await cg.fin(true);
       const guardado = csv('entrenos').rows.find(r => r._raw === linea) || { ...nuevo, _raw: linea };
       if (cfg.gemini) {
-        b.innerHTML = '<i class="spinner"></i> Reanalizando con los datos nuevos…';
+        b.textContent = 'Reanalizando con los datos nuevos…';
         const ca = cargaAnalisis();
-        await analizarSesion(guardado).then(() => ca.fin(true, 'Analizado'), err => { ca.fin(false); toast(err.message); });
+        await analizarSesion(guardado, ca).then(() => ca.fin(true, 'Analizado'), err => { ca.fin(false); toast(err.message); });
       }
       toast('Datos completados ✓');
       render();
       inmersion(guardado);
-    } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Guardar y reanalizar'; }
+    } catch (err) { cg.fin(false); toast(err.message); b.disabled = false; b.textContent = 'Guardar y reanalizar'; }
   });
 }
 // Quita el análisis anterior de una sesión (para rehacerlo con datos nuevos).
@@ -3107,9 +3178,9 @@ function inmersion(e, ev) {
   bindPropuesta(e, a, cerrar, () => inmersion(e));
   $('#im-go')?.addEventListener('click', async () => {
     if (!cfg.gemini) { cerrar(); irA('ajustes'); return; }
-    const b = $('#im-go'); b.disabled = true; b.innerHTML = '<i class="spinner"></i> Analizando…';
+    const b = $('#im-go'); b.disabled = true; b.textContent = 'Analizando…';
     const ca = cargaAnalisis();
-    try { await analizarSesion(e); await ca.fin(true, 'Analizado'); inmersion(e); } catch (err) { ca.fin(false); toast(err.message); b.disabled = false; b.textContent = 'Analizar este entreno'; }
+    try { await analizarSesion(e, ca); await ca.fin(true, 'Analizado'); inmersion(e); } catch (err) { ca.fin(false); toast(err.message); b.disabled = false; b.textContent = 'Analizar este entreno'; }
   });
 }
 
@@ -3175,9 +3246,11 @@ function renderAjustes() {
     toast(v ? `Tope de Gemini: ${eur(v)} al mes ✓` : 'Gemini sin tope de gasto ✓'); renderAjustes();
   });
   $('#c-gtest')?.addEventListener('click', async ev => {
-    const b = ev.currentTarget; b.disabled = true; b.textContent = 'Midiendo…';
-    try { await probarGemini($('#gp-res')); } catch (e) { toast(e.message); }
-    b.disabled = false; b.textContent = 'Volver a probar';
+    const b = ev.currentTarget;
+    if (b.ctl) return b.ctl.abort();                 // mientras mide, el mismo botón cancela
+    b.ctl = new AbortController(); b.textContent = 'Cancelar';
+    try { await probarGemini($('#gp-res'), b.ctl.signal); } catch (e) { toast(e.message); }
+    b.ctl = null; b.textContent = 'Volver a probar';
   });
   $('#c-save').addEventListener('click', () => {
     const gem = $('#c-gem').value.trim();
@@ -3345,6 +3418,10 @@ async function modelosGemini() {
   return cfg.gOk && lista.includes(cfg.gOk) ? [cfg.gOk, ...lista.filter(m => m !== cfg.gOk)] : lista;
 }
 const dormir = ms => new Promise(r => setTimeout(r, ms));
+// Cancelar: las tareas largas reciben la señal del botón «Cancelar» de la pantalla de carga (ca.senal).
+const errCancelado = () => Object.assign(new Error('Cancelado'), { cancelado: true });
+const conCancel = (p, senal) => !senal ? p : senal.aborted ? Promise.reject(errCancelado())
+  : Promise.race([p, new Promise((_, ko) => senal.addEventListener('abort', () => ko(errCancelado()), { once: true }))]);
 const REGLAS_VAL = `Además escribe "valoracion" como un nutricionista amable y cercano (tú eres APEX y me hablas de tú):
 - 1 o 2 frases cortas (máx. 150 caracteres) sin comas y sin sermones ni consejos médicos.
 - Di qué tipo de comida es (p. ej. "Desayuno ligero y alto en proteína") y cómo encaja en mi día según el contexto.
@@ -3428,8 +3505,8 @@ ${REGLAS_VAL}
 ${contextoDia(fecha)}
 Responde SOLO con JSON: {"plato":"nombre corto","items":[{"alimento":"","cantidad_g":0,"kcal":0,"prot_g":0,"hc_g":0,"grasa_g":0}],"valoracion":"","tono":"equilibrado"}`;
 }
-async function preguntarGemini(texto, dataUrl, onIntento, fecha, nota) {
-  const out = await geminiJSON(promptNutri(texto, fecha, nota), dataUrl, onIntento);
+async function preguntarGemini(texto, dataUrl, onIntento, fecha, nota, senal) {
+  const out = await geminiJSON(promptNutri(texto, fecha, nota), dataUrl, onIntento, { senal });
   if (!Array.isArray(out.items) || !out.items.length) throw new Error('No he reconocido alimentos; prueba con otra foto o descríbelo');
   return out;
 }
@@ -3495,13 +3572,13 @@ function variantes(model, conImagen) {
   const piensa = v3 ? [nivel, presupuesto] : [presupuesto, nivel];
   return [{ ...json, ...piensa[0], ...media }, { ...json, ...piensa[1], ...media }, { ...json, ...piensa[0] }, json, {}];
 }
-async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo, largo } = {}) {
+async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo, largo, senal } = {}) {
   if (!cfg.gemini) throw new Error('Añade tu clave gratuita de Gemini en Ajustes');
   if (topeAlcanzado()) throw new Error(`Tope de gasto de Gemini alcanzado este mes (${eur(gastoMes())} de ${eur(topeGemini())}). Se reinicia el día 1; puedes subirlo en Ajustes.`);
   const parts = [{ text: prompt }];
   if (dataUrl) parts.push({ inline_data: { mime_type: 'image/jpeg', data: dataUrl.split(',')[1] } });
   const LIMITE = largo ? 60000 : dataUrl ? 25000 : 15000, COBERTURA = largo ? 20000 : dataUrl ? 7000 : 4000;   // largo = respuesta extensa (plan de un mes)
-  const todos = await modelosGemini();
+  const todos = await conCancel(modelosGemini(), senal);
   // Primero los que no están en reposo, del más rápido al más lento; si lo están todos, se prueban igual (el que antes se libera, primero).
   const libres = todos.filter(m => !enReposo(m)).map((m, i) => [m, coste(m, i)]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
   const modelos = soloModelo ? [soloModelo]
@@ -3553,6 +3630,7 @@ async function geminiJSON(prompt, dataUrl, onIntento, { soloModelo, largo } = {}
       saveCfg();
       ok ? resolve(valor) : reject(valor);
     };
+    senal?.addEventListener('abort', () => terminar(false, errCancelado()), { once: true });
     const lanzar = () => {
       if (hecho) return;
       if (i >= modelos.length) {
@@ -3600,15 +3678,17 @@ function motivoGoogle(status, err) {
   if (status === 503 || status === 500) return 'saturado ahora mismo';
   return `error ${status}: ${msg.slice(0, 60)}`;
 }
-async function probarGemini(salida) {
+async function probarGemini(salida, senal) {
   cfg.gModels = []; saveCfg();                                   // lista fresca de modelos de la clave
   const modelos = await modelosGemini();
   salida.innerHTML = modelos.map(m => `<div class="gp-fila" data-gm="${esc(m)}"><span>${esc(m.replace('models/', ''))}</span><b><i class="spinner"></i></b></div>`).join('')
     + '<p class="muted gp-nota" id="gp-nota"></p>';
   let limite0 = 0, diario = 0, bien = 0;
   for (const m of modelos) {
+    if (senal?.aborted) { $$('.spinner', salida).forEach(x => x.replaceWith('—')); throw errCancelado(); }
     const celda = $(`[data-gm="${CSS.escape(m)}"] b`, salida), t0 = Date.now(), ctl = new AbortController();
-    const reloj = setTimeout(() => ctl.abort(), 20000);
+    const reloj = setTimeout(() => ctl.abort(), 20000), alto = () => ctl.abort();
+    senal?.addEventListener('abort', alto, { once: true });
     try {
       const r = await fetch(`${GEMINI}/${m}:generateContent?key=${encodeURIComponent(cfg.gemini)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
@@ -3625,7 +3705,7 @@ async function probarGemini(salida) {
         limite0 += /límite 0/.test(motivo); diario += /diario/.test(motivo);
         celda.textContent = motivo; celda.className = 'ko';
       }
-    } catch (e) { celda.textContent = e.name === 'AbortError' ? 'sin respuesta en 20 s' : 'sin conexión'; celda.className = 'ko'; }
+    } catch (e) { celda.textContent = senal?.aborted ? 'cancelado' : e.name === 'AbortError' ? 'sin respuesta en 20 s' : 'sin conexión'; celda.className = 'ko'; }
     finally { clearTimeout(reloj); }
   }
   saveCfg();
@@ -3661,12 +3741,13 @@ async function analizarFoto(src) {
   $('#sheet-body').innerHTML = `<div class="scan"><img src="${foto.dataUrl}" alt=""><i class="scan-line"></i></div>
     ${foto.nota ? `<p class="center foto-nota">“${esc(foto.nota)}”</p>` : ''}
     <p class="muted center" id="an-estado">Detectando alimentos y raciones…</p>`;
-  const ca = cargaApex('lupa', 'Analizando', { foto: foto.dataUrl, sub: 'Detectando alimentos y raciones…' });
+  const ca = cargaApex('lupa', 'Analizando', { foto: foto.dataUrl, cancelar: true, sub: 'Detectando alimentos y raciones…' });
   try {
     const out = await preguntarGemini('', foto.dataUrl, (n, t) => {
       if (n > 1 && $('#an-estado')) $('#an-estado').textContent = `Tarda más de lo normal · probando también otro modelo (${n}/${t})…`;
       if (n > 1) ca.sub(`Tarda un poco más · otro modelo (${n}/${t})…`);
-    }, foto.fecha, foto.nota);
+    }, foto.fecha, foto.nota, ca.senal);
+    ca.escribir();
     añadirResultado(out, foto);
     await borrarFoto(foto.id);
     await ca.fin(true);
@@ -3677,7 +3758,7 @@ async function analizarFoto(src) {
   } catch (e) {
     ca.fin(false, 'NO HA PODIDO SER');
     pintarPendientes();
-    $('#sheet-title').textContent = 'No se pudo analizar';
+    $('#sheet-title').textContent = e.cancelado ? 'Análisis cancelado' : 'No se pudo analizar';
     $('#sheet-body').innerHTML = `<div class="scan"><img src="${foto.dataUrl}" alt=""></div>
       <p class="aviso">${ICO.aviso}<span>${esc(e.message)}</span></p>
       <p class="muted center" style="margin-top:10px">La foto queda guardada en Nutrición › Fotos sin analizar: podrás reintentarlo sin repetirla.</p>
@@ -3706,8 +3787,8 @@ function vistaTexto() {
   $('#t-go').addEventListener('click', async () => {
     const t = $('#t-desc').value.trim(); if (!t) return;
     $('#t-go').disabled = true; $('#t-go').textContent = 'Analizando…';
-    const ca = cargaApex('lupa', 'Analizando', { datos: t, sub: 'Calculando raciones y calorías…' });
-    try { const out = await preguntarGemini(t); añadirResultado(out); await ca.fin(true); vistaInicio(); toast(`${out.items.length} alimentos añadidos`); }
+    const ca = cargaApex('lupa', 'Analizando', { datos: t, cancelar: true, sub: 'Calculando raciones y calorías…' });
+    try { const out = await preguntarGemini(t, null, null, undefined, '', ca.senal); ca.escribir(); añadirResultado(out); await ca.fin(true); vistaInicio(); toast(`${out.items.length} alimentos añadidos`); }
     catch (e) { ca.fin(false); toast(e.message); $('#t-go').disabled = false; $('#t-go').textContent = 'Analizar'; }
   });
 }
@@ -3907,7 +3988,8 @@ function formEntreno() {
   </div>`;
   let recup = null;   // tiempo de recuperación leído de la captura de Mi Fitness
   const leerCaptura = async file => {
-    $('#e-estado').innerHTML = '<i class="spinner"></i> Leyendo la captura…';
+    $('#e-estado').textContent = 'Leyendo la captura…';
+    const ca = cargaAnalisis('Leyendo', ['Buscando distancia y tiempo…', 'Buscando pulsaciones…', 'Últimos datos…']);
     try {
       const x = await geminiJSON(`Extrae los datos de esta captura de una app o reloj de running (Mi Fitness, Strava, Xiaomi…).
 Responde SOLO JSON: {"fecha":"AAAA-MM-DD o null","tipo":"rodaje|series|tempo|tirada|fartlek|cuestas|competicion","distancia_km":0,"duracion_min":0,"fc_media":null,"fc_max":null,"cadencia":null,"desnivel_m":null,"recuperacion_h":null,"hora_fin":null,"extra":"parciales u otros datos útiles, breve"}
@@ -3921,7 +4003,7 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). recuperacio
       const extra = [x.fc_max && `FC máx ${x.fc_max}`, x.cadencia && `cadencia ${x.cadencia}`, x.desnivel_m && `D+${x.desnivel_m}`, x.extra].filter(Boolean).map(limpio).join('; ');
       if (extra) $('#e-notas').value = extra;
       $('#e-estado').textContent = `✓ Datos leídos${recup ? ` · recuperación ${recup.h} h` : ''}. Añade tu RPE y sensaciones y guarda.`;
-    } catch (err) { $('#e-estado').textContent = err.message; }
+    } catch (err) { ca.fin(false); $('#e-estado').textContent = err.message; }
   };
   ['#e-cam', '#e-gal'].forEach(s => $(s).addEventListener('change', ev => ev.target.files[0] && leerCaptura(ev.target.files[0])));
 
@@ -3931,30 +4013,32 @@ duracion_min en minutos decimales (tiempo en movimiento si aparece). recuperacio
     const notas = limpio($('#e-notas').value);
     const { header, rows } = csv('entrenos');
     const strava = rows.find(r => r.fecha === f && r.fuente === 'strava' && (!km || Math.abs(num(r.distancia_km) - km) <= 0.15 * km));
+    if (!strava && (!km || !min)) return toast('Indica distancia y tiempo');
+    const cg = cargaApex('calienta', 'Guardando', { sub: 'Tu sesión de running' });
     try {
       if (strava) {
         const nuevo = { ...strava, tipo: $('#e-tipo').value, rpe: rpe || strava.rpe, notas: [strava.notas, notas].filter(Boolean).join('; ') };
         nuevo.carga = nuevo.rpe ? Math.round(num(nuevo.rpe) * num(nuevo.duracion_min)) : '';
         await modify('entrenos', t => t.split('\n').map(l => (l === strava._raw ? toLine(header, nuevo) : l)).join('\n'), `completa entreno ${f}`);
       } else {
-        if (!km || !min) return toast('Indica distancia y tiempo');
         const s = Math.round((min / km) * 60);
         const fila = { fecha: f, tipo: $('#e-tipo').value, distancia_km: km, duracion_min: min, ritmo_min_km: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`,
           desnivel_m: '', fc_media: $('#e-fc').value, rpe: rpe || '', carga: rpe ? Math.round(rpe * min) : '', notas, fuente: 'manual', strava_id: '' };
         await appendLines('entrenos', [toLine(header, fila)], `entreno ${f} ${km} km`);
       }
       if (recup) await guardarRecuperacion(f, recup.h, 'mi fitness', recup.fin).catch(() => {});
+      await cg.fin(true);
       // Análisis del entrenador sobre la sesión guardada
       const guardada = csv('entrenos').rows.filter(r => r.fecha === f).at(-1);
       if (guardada && cfg.gemini) {
-        $('#e-save').disabled = true; $('#e-save').innerHTML = '<i class="spinner"></i> Analizando el entreno…';
+        $('#e-save').disabled = true; $('#e-save').textContent = 'Analizando el entreno…';
         // Primero la celebración; al pulsar «Continuar» se abre el análisis.
         const ca = cargaAnalisis();
-        try { await analizarSesion(guardada); await ca.fin(true, 'Analizado'); runTab = 'resumen'; marcarCelebrado(refRun(guardada)); cerrarSheet(); render(); celebrarRun(guardada, () => inmersion(guardada)); return; }
+        try { await analizarSesion(guardada, ca); await ca.fin(true, 'Analizado'); runTab = 'resumen'; marcarCelebrado(refRun(guardada)); cerrarSheet(); render(); celebrarRun(guardada, () => inmersion(guardada)); return; }
         catch (err) { ca.fin(false); toast(err.message); }
       }
       cerrarSheet(); toast('Entreno guardado ✓'); render();
-    } catch (e) { toast(e.message); }
+    } catch (e) { cg.fin(false); toast(e.message); }
   });
 }
 
@@ -4111,7 +4195,7 @@ async function descartarDeStrava(x) {
     const ref = refDe(ult);
     if (enCurso.has(ref)) return;
     enCurso.add(ref); fallidos.delete(ref); ca = cargaAnalisis();
-    try { await borrarAnalisis(ult); await analizarSesion(ult); await ca.fin(true, 'Analizado'); ca = null; inmersion(ult); }
+    try { await borrarAnalisis(ult); await analizarSesion(ult, ca); await ca.fin(true, 'Analizado'); ca = null; inmersion(ult); }
     catch (err) { fallidos.set(ref, err.message); throw err; }
     finally { enCurso.delete(ref); }
   } catch (err) { ca?.fin(false); toast(err.message); }

@@ -1098,7 +1098,7 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); opacity: 0; transition: opacity .3s; --ca: #2f7bff; }
 .carga-apex.libre { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; pointer-events: none; }
 .carga-apex.on { opacity: 1; }
-.ca-run { --ca: #fc4c02; } .ca-fuerza { --ca: #a68bd8; }
+.ca-calienta, .ca-corre { --ca: #fc4c02; } .ca-fuerza { --ca: #a68bd8; }
 .carga-apex.aparte { opacity: 0; pointer-events: none; }
 .ca-caja { --text: #fff; --muted: #a4a7b0; --line: #2b2d34; --f-txt: #a68bd8;   /* siempre oscura: el monigote es blanco también en modo claro */
   display: grid; justify-items: center; gap: 8px; min-width: min(270px, 84vw); padding: 20px 26px 18px; border-radius: 28px; background: #0c0d10;
@@ -1106,8 +1106,8 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
   transform: scale(.9); transition: transform .4s cubic-bezier(.16,1,.3,1); pointer-events: auto; }
 .carga-apex.on .ca-caja { transform: scale(1); }
 .ca-svg { width: 164px; height: 164px; overflow: visible; stroke: none; }
-.ca-run .ca-svg { width: min(260px, 72vw); height: auto; aspect-ratio: 200 / 120; }
-.ca-nutri .ca-svg { width: 206px; height: auto; aspect-ratio: 150 / 130; }
+.ca-nutri .ca-svg, .ca-calienta .ca-svg, .ca-corre .ca-svg { width: min(310px, 78vw); height: auto; aspect-ratio: 300 / 236; }
+.ca-nutri .ca-svg { overflow: hidden; }
 .ca-lupa .ca-caja { padding: 12px 12px 18px; }
 .ca-lupa .ca-svg { width: min(330px, 84vw); height: auto; aspect-ratio: 4 / 3; margin-bottom: 4px; }
 .ca-tit { display: flex; align-items: baseline; font-size: 25px; font-weight: 900; font-style: italic; letter-spacing: .14em; padding-left: .14em; color: #fff; line-height: 1.1; }
@@ -1121,21 +1121,21 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 @keyframes caLetra { 0% { opacity: 0; transform: translateX(-26px) skewX(-30deg); filter: blur(4px); } 100% { opacity: 1; transform: translateX(0) skewX(-10deg); filter: blur(0); } }
 @keyframes caPunto { 50% { opacity: .25; } }
 @keyframes caOk { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
-/* Nutrición: el monigote come o recorre la comida con la lupa */
-.ca-mono { stroke: #fff; stroke-width: 4.6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-.ca-mono .ca-cara { fill: #fff; stroke-width: 1.5; }
-.ca-sombra { fill: #fff; opacity: .08; }
-.ca-borde { stroke: rgba(8,10,16,.7); stroke-width: 9; } .ca-borde .ca-cara { stroke-width: 6; }
-.ca-aro { fill: rgba(47,123,255,.1); stroke: #2f7bff; stroke-width: 6; } .ca-mango { stroke: #2f7bff; stroke-width: 9; stroke-linecap: round; }
-.ca-reflejo { fill: none; stroke: #fff; stroke-opacity: .75; stroke-width: 3.5; stroke-linecap: round; }
-/* Running: circuito con estela */
-.ca-pista { fill: none; stroke: color-mix(in srgb, #fc4c02 18%, var(--line)); stroke-width: 3; stroke-dasharray: 2 4; stroke-linecap: round; }
-.ca-hecho { fill: none; stroke: color-mix(in srgb, #fc4c02 35%, transparent); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 0 100; }
-.ca-estela { fill: none; stroke: #fc4c02; stroke-width: 3.2; stroke-linecap: round; stroke-dasharray: 0 100; }
-.ca-cometa { fill: none; stroke: #ff8a3d; stroke-width: 7; stroke-linecap: round; opacity: .8; stroke-dasharray: 0 100; }
-.ca-meta path { stroke: var(--text); stroke-width: 1.4; } .ca-meta rect { fill: #fc4c02; }
-.ca-corredor { stroke: var(--text); stroke-width: 2.1; stroke-linecap: round; fill: var(--text); }
-.ca-corredor line { fill: none; } .ca-lejos { opacity: .45; }
+/* Monigote en primer plano: blanco, con borde oscuro y algo de volumen */
+.ca-bo, .ca-bl, .ca-zap { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke: #0c0d10; }
+.ca-bl { stroke: #fff; } .ca-zap { stroke: #fc4c02; }
+.ca-bola { fill: url(#ca-luz); stroke: #0c0d10; stroke-width: 3; }
+.ca-tronco { fill: url(#ca-luz2); stroke: #0c0d10; stroke-width: 3; }
+.ca-ojos, .ca-hueco { fill: #15171d; } .ca-labio { fill: none; stroke: #15171d; stroke-width: 4.5; stroke-linecap: round; }
+.ca-lejos .ca-bl { stroke: #b4bccc; } .ca-lejos .ca-zap { stroke: #b53804; }
+.ca-sombra { fill: #fff; opacity: .1; }
+.ca-lupa .ca-aro { fill: rgba(47,123,255,.08); stroke: #2f7bff; stroke-width: 11; filter: drop-shadow(0 0 7px #4c93ff); } .ca-mango { fill: none; stroke: #2f7bff; stroke-width: 17; stroke-linecap: round; }
+.ca-reflejo { fill: none; stroke: #fff; stroke-opacity: .85; stroke-width: 6; stroke-linecap: round; }
+/* Running: estela de velocidad */
+.ca-eco { fill: #fc4c02; stroke: #fc4c02; stroke-width: 15; stroke-linecap: round; stroke-linejoin: round; } .ca-eco path { fill: none; }
+.ca-piso path { fill: none; stroke: #3a3c45; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 34 22; }
+.ca-cancelar { margin-top: 6px; padding: 9px 22px; border-radius: 99px; background: #1d1f26; border: 1px solid #3a3d47; color: #fff; font-size: 14px; font-weight: 700; }
+.ca-cancelar:active { background: #2a2d36; }
 /* Fuerza: levantador */
 .ca-atleta { stroke: #fff; stroke-width: 3.2; stroke-linecap: round; fill: none; }
 .ca-cabeza { stroke-width: 2.6; }
@@ -1192,3 +1192,14 @@ input[type=range] { width: 100%; accent-color: var(--acc); }
 /* Strava: «importada» se puede tocar para descartar */
 .st-desc { min-height: 34px; padding: 6px 11px; font-weight: 700; }
 .st-desc svg { width: 12px; height: 12px; }
+/* Crear ruta desde el dorso de cada sesión de running */
+.ruta-go { display: inline-flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 99px; background: #fc4c02; color: #fff; font-weight: 700; font-size: 13.5px; }
+.ruta-go .li { width: 17px; height: 17px; }
+.ruta-mapa.quieto:empty::after { content: 'Pulsa «Diseñar» para buscar rutas'; }
+/* Competición: tarjeta dorada */
+.rueda .t-carrera .face::before { background: linear-gradient(150deg, #ffe9a6, #e9b93b 42%, #b57f12 78%, #8a5c05); }
+.rueda .next.t-carrera.pos0 .cara, #inmersion .rueda .next.t-carrera.pos0 .cara { color: #2b1c00; box-shadow: 0 10px 34px rgba(233,185,59,.38), inset 0 0 0 1.5px rgba(255,240,190,.75); }
+.rueda .next.t-carrera.pos0 .cara .sym { background: rgba(43,28,0,.14); color: #2b1c00; } .t-carrera .cara .sym-svg { color: #2b1c00; }
+#inmersion .rueda .next.t-carrera.pos0 .dorso, .rueda .next.t-carrera.pos0 .dorso { border: 2px solid #e0ac2c; box-shadow: 0 10px 34px rgba(233,185,59,.28); }
+.t-carrera .bq, .t-carrera .bq.cal, .t-carrera .bq.enf { --c: #a87400; } .t-carrera .dorso-tit .sym-svg { color: #c8921a; }
+@media (prefers-color-scheme: dark) { .t-carrera .bq, .t-carrera .bq.cal, .t-carrera .bq.enf { --c: #f2c44d; } }
